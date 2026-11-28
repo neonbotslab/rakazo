@@ -370,6 +370,15 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["threads/get", { botId: "missing-bot" }],
       ["threads/get", { groupId: "missing-group" }],
       ["threads/messages", { botId: "missing-bot", before: 1 }],
+      ["threads/toolStepPreviews", { botId: "missing-bot", messageId: "missing-message" }],
+      [
+        "threads/toolCallDetail",
+        { botId: "missing-bot", messageId: "missing-message", callId: "missing-call" },
+      ],
+      [
+        "threads/liveToolCallDetail",
+        { botId: "missing-bot", runId: "missing-run", callId: "missing-call" },
+      ],
       ["threads/subscribe", { botId: "missing-bot", cursor: -1 }],
       ["threads/send", { botId: "missing-bot", text: "Nope" }],
       [
@@ -598,6 +607,9 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["hostPlugins/list"],
       ["hostPlugins/setEnabled", { id: "test/sample", enabled: true }],
       ["hostPlugins/chatCards", { botId: "bot-1" }],
+      ["ownerRules/list", {}],
+      ["ownerRules/save", { text: "Rules" }],
+      ["ownerRules/restore", { versionId: 1 }],
       ["preferences/update"],
       ["preferences/adoptTimezone"],
       ["bootstrap"],
@@ -812,6 +824,15 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["bots/claimEmailAddress", { botId: ownerBot.id, name: "intruder-claim" }],
       ["threads/get", { botId: ownerBot.id }],
       ["threads/messages", { botId: ownerBot.id, before: 1 }],
+      ["threads/toolStepPreviews", { botId: ownerBot.id, messageId: "missing-message" }],
+      [
+        "threads/toolCallDetail",
+        { botId: ownerBot.id, messageId: "missing-message", callId: "missing-call" },
+      ],
+      [
+        "threads/liveToolCallDetail",
+        { botId: ownerBot.id, runId: "missing-run", callId: "missing-call" },
+      ],
       ["threads/subscribe", { botId: ownerBot.id, cursor: -1 }],
       ["threads/send", { botId: ownerBot.id, text: "intruder message" }],
       ["threads/send", { botId: ownerBot.id, artifactIds: [ownerArtifact.id] }],
@@ -882,6 +903,15 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["groups/remove", { groupId: ownerGroup.id }],
       ["threads/get", { groupId: ownerGroup.id }],
       ["threads/messages", { groupId: ownerGroup.id, before: 1 }],
+      ["threads/toolStepPreviews", { groupId: ownerGroup.id, messageId: "missing-message" }],
+      [
+        "threads/toolCallDetail",
+        { groupId: ownerGroup.id, messageId: "missing-message", callId: "missing-call" },
+      ],
+      [
+        "threads/liveToolCallDetail",
+        { groupId: ownerGroup.id, runId: "missing-run", callId: "missing-call" },
+      ],
       ["threads/subscribe", { groupId: ownerGroup.id, cursor: -1 }],
       ["threads/send", { groupId: ownerGroup.id, text: "intruder group message" }],
       ["threads/stop", { groupId: ownerGroup.id }],

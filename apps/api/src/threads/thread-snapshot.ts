@@ -7,12 +7,32 @@ import {
   runFailureError,
 } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
-import { botRunStatuses, spaceIsShared } from "@rakazo/db";
+import { botRunStatuses, spaceIsShared, THREAD_REASONING_EVENTS } from "@rakazo/db";
 import { resolveComputerWork, toComputerStatus } from "../computers/computer-status.js";
 import { THREAD_MESSAGE_PAGE_SIZE } from "../routes/shared.js";
 import { loadMessagePage } from "./thread-message-pages.js";
 import { findRetryableReplySource } from "./thread-retry.js";
 import type { ThreadTarget } from "./thread-target.js";
+
+const liveThreadEvents = {
+  OR: [
+    {
+      type: {
+        in: [
+          "thread.progress",
+          "thread.subagent",
+          "run.started",
+          "run.checkpointed",
+          "run.waiting_input",
+          "computer.takeover.requested",
+          "agent.tool.called",
+          "agent.tool.completed",
+        ],
+      },
+    },
+    ...THREAD_REASONING_EVENTS,
+  ],
+};
 
 export async function threadSnapshot(
   deps: { prisma: PrismaClient },
@@ -31,7 +51,16 @@ export async function threadSnapshot(
         await tx.$queryRaw`SELECT id FROM threads WHERE id = ${target.threadId} FOR SHARE`;
         const [messagePage, last, activeRuns, busyOrFailed, shared, computer, work] =
           await Promise.all([
-            loadMessagePage(tx, target.threadId, undefined, THREAD_MESSAGE_PAGE_SIZE),
+            loadMessagePage(
+              tx,
+              target.threadId,
+              undefined,
+              THREAD_MESSAGE_PAGE_SIZE,
+              undefined,
+              false,
+              false,
+              viewerId,
+            ),
             tx.event.findFirst({
               where: { threadId: target.threadId },
               orderBy: { seq: "desc" },
@@ -107,16 +136,7 @@ export async function threadSnapshot(
                 where: {
                   threadId: target.threadId,
                   runId: { in: liveRuns.map((run) => run.id) },
-                  type: {
-                    in: [
-                      "thread.progress",
-                      "thread.subagent",
-                      "run.waiting_input",
-                      "computer.takeover.requested",
-                      "agent.tool.called",
-                      "agent.tool.completed",
-                    ],
-                  },
+                  ...liveThreadEvents,
                 },
                 orderBy: { seq: "asc" },
               })
@@ -150,7 +170,16 @@ export async function threadSnapshot(
     async (tx) => {
       await tx.$queryRaw`SELECT id FROM threads WHERE id = ${target.threadId} FOR SHARE`;
       const [messagePage, last, activeRuns, recentTerminals, memberStatuses] = await Promise.all([
-        loadMessagePage(tx, target.threadId, undefined, THREAD_MESSAGE_PAGE_SIZE),
+        loadMessagePage(
+          tx,
+          target.threadId,
+          undefined,
+          THREAD_MESSAGE_PAGE_SIZE,
+          undefined,
+          false,
+          false,
+          viewerId,
+        ),
         tx.event.findFirst({
           where: { threadId: target.threadId },
           orderBy: { seq: "desc" },
@@ -200,16 +229,7 @@ export async function threadSnapshot(
               where: {
                 threadId: target.threadId,
                 runId: { in: activeRuns.map((run) => run.id) },
-                type: {
-                  in: [
-                    "thread.progress",
-                    "thread.subagent",
-                    "run.waiting_input",
-                    "computer.takeover.requested",
-                    "agent.tool.called",
-                    "agent.tool.completed",
-                  ],
-                },
+                ...liveThreadEvents,
               },
               orderBy: { seq: "asc" },
             })
@@ -294,6 +314,25 @@ function messagesWithLiveEvents(
   runs: NonNullable<Parameters<typeof projectThreadMessages>[1]>,
 ) {
   const projection = projectThreadMessages(liveEvents, runs);
+  const running = runs.filter((run) => run.status === "running");
+  const liveReasoning = Object.fromEntries(
+    running.flatMap((run) => {
+      const reasoning = projection.liveReasoning?.[run.id];
+      return reasoning ? [[run.id, reasoning] as const] : [];
+    }),
+  );
+  const liveTrace = Object.fromEntries(
+    running.flatMap((run) => {
+      const entries = projection.liveTrace?.[run.id];
+      return entries ? [[run.id, entries] as const] : [];
+    }),
+  );
+  const liveTracePending = Object.fromEntries(
+    running.flatMap((run) => {
+      const pending = projection.liveTracePending?.[run.id];
+      return pending ? [[run.id, pending] as const] : [];
+    }),
+  );
   const live = projection.messages.filter((message) => {
     if (message.blocks.some((block) => block.kind === "progress" || block.kind === "steps")) {
       return true;
@@ -307,6 +346,9 @@ function messagesWithLiveEvents(
   });
   return {
     messages: [...persisted, ...live],
+    ...(Object.keys(liveReasoning).length > 0 && { liveReasoning }),
+    ...(Object.keys(liveTrace).length > 0 && { liveTrace }),
+    ...(Object.keys(liveTracePending).length > 0 && { liveTracePending }),
     ...(Object.keys(projection.liveToolCalls).length > 0
       ? { liveToolCalls: projection.liveToolCalls }
       : {}),

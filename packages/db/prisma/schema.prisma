@@ -127,6 +127,7 @@ model User {
   devices                     UserDevice[]
   hostPlugins                 UserHostPlugin[]
   hostPluginTaskSnapshots     HostPluginTaskSnapshot[]
+  ownerRulesVersions          OwnerRulesVersion[]
 
   @@unique([email])
   @@map("user")
@@ -1263,6 +1264,7 @@ model Message {
   /// A bot reply's tool calls as sent and returned (JSON, see ToolHistorySchema), encrypted like
   /// the blocks. Only the bot's runs read it: message reads leave it out unless they select it.
   toolHistory      String?
+  reasoning        Json?
   sourceRuns            Run[]             @relation("RunSourceMessage")
   externalTranscriptFor  ExternalMessage?
   steeringMessages SteeringMessage[]
@@ -1292,17 +1294,18 @@ model PrunedMessageNonce {
 }
 
 model Event {
-  id        String   @id @default(cuid())
-  spaceId   String
-  space     Space    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
-  threadId  String
-  thread    Thread   @relation(fields: [threadId], references: [id], onDelete: Cascade)
-  botId     String
-  seq       Int
-  type      String
-  payload   Json
-  runId     String?
-  createdAt DateTime @default(now())
+  id             String   @id @default(cuid())
+  spaceId        String
+  space          Space    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  threadId       String
+  thread         Thread   @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  botId          String
+  seq            Int
+  type           String
+  payload        Json
+  toolCallDetail Json?
+  runId          String?
+  createdAt      DateTime @default(now())
 
   @@unique([threadId, seq])
   @@index([spaceId, createdAt])
@@ -2999,6 +3002,26 @@ model UserActionApprovalRule {
 
   @@unique([userId, effect, matchKind, matchValue])
   @@map("user_action_approval_rules")
+}
+
+enum OwnerRulesVersionReason {
+  saved
+  restored
+}
+
+model OwnerRulesVersion {
+  id        Int                     @id @default(autoincrement())
+  userId    String
+  user      User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  text      String
+  createdAt DateTime                @default(now())
+  sessionId String?                 @db.Uuid
+  revision  Int                     @default(1)
+  reason    OwnerRulesVersionReason @default(saved)
+
+  @@unique([userId, sessionId])
+  @@index([userId, id(sort: Desc)])
+  @@map("owner_rules_versions")
 }
 
 model UserHostPlugin {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { ThreadMessage } from "@rakazo/contracts";
 import { foldPeerReplies } from "@rakazo/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ComponentProps, ReactNode, RefObject } from "react";
 import { act } from "react";
 import { flushSync } from "react-dom";
@@ -20,15 +21,15 @@ vi.mock("@lingui/react/macro", () => ({
 }));
 
 vi.mock("@lingui/core/macro", () => ({
+  msg: (strings: TemplateStringsArray) => ({ id: strings[0], message: strings[0] }),
   plural: (count: number, forms: { one: string; other: string }) =>
     (count === 1 ? forms.one : forms.other).replace("#", String(count)),
 }));
 
-vi.mock("../../../lib/query/rpc", () => ({ rpc: {} }));
-
 let container: HTMLDivElement;
 let root: Root;
 let scrollRef: RefObject<HTMLDivElement | null>;
+let queries: QueryClient;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -43,12 +44,14 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
+  queries = new QueryClient();
   scrollRef = { current: container };
 });
 
 afterEach(() => {
   window.getSelection()?.removeAllRanges();
   act(() => root.unmount());
+  queries.clear();
   container.remove();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -107,7 +110,6 @@ function baseProps(messages: readonly ThreadMessage[]): ComponentProps<typeof Tr
     answerableAskIds: new Set<string>(),
     dismissableAskIds: new Set<string>(),
     running: true,
-    workingBots: [{ botId: "bot", color: "orange", status: "running" }],
     onLoadOlder: vi.fn(),
     onOpenBot: vi.fn(),
     onAnswer: vi.fn(),
@@ -130,9 +132,82 @@ function baseProps(messages: readonly ThreadMessage[]): ComponentProps<typeof Tr
   };
 }
 
-function render(props: ComponentProps<typeof Transcript>) {
-  act(() => root.render(<Transcript {...props} />));
+function renderWithQueries(child: ReactNode) {
+  root.render(<QueryClientProvider client={queries}>{child}</QueryClientProvider>);
 }
+
+function render(props: ComponentProps<typeof Transcript>) {
+  act(() => renderWithQueries(<Transcript {...props} />));
+}
+
+it("keeps the live timeline open when reasoning arrives", () => {
+  render({ ...baseProps([]), workingTraceRuns: [{ id: "run" }] });
+  const summary = container.querySelector<HTMLButtonElement>(
+    '[data-testid="thinking-trace"] button',
+  )!;
+  expect(summary.textContent).toBe("Thinking…");
+  act(() => summary.click());
+
+  render({
+    ...baseProps([]),
+    workingTraceRuns: [{ id: "run" }],
+    liveReasoning: { run: { botId: "bot", text: "Compare both schedules." } },
+  });
+  expect(summary.getAttribute("aria-expanded")).toBe("true");
+  expect(container.textContent).toContain("Compare both schedules.");
+});
+
+it.each([
+  [45_000, "45s"],
+  [125_000, "2m05s"],
+  [3_725_000, "1h02m05s"],
+])(
+  "collapses %d ms of reasoning above the reply text and expands on click",
+  (durationMs, label) => {
+    const text = "Compare both schedules.";
+    const reply = textMessage("reply", "bot", "Tuesday is free.");
+    const reasoning = {
+      text,
+      durationMs,
+      startedAt: at(0),
+      endedAt: new Date(Date.parse(at(0)) + durationMs).toISOString(),
+    };
+    render({ ...baseProps([{ ...reply, reasoning }]), running: false });
+
+    const bubble = container.querySelector('[data-testid="message-bot-bubble"]')!;
+    const trace = container.querySelector('[data-testid="thinking-trace"]')!;
+    const disclosure = trace.querySelector("button")!;
+    expect(disclosure.textContent).toBe(`Worked for ${label}`);
+    expect(disclosure?.getAttribute("aria-expanded")).toBe("false");
+    expect(bubble.textContent).not.toContain(text);
+    expect(trace.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(trace.textContent).not.toContain(text);
+
+    act(() => disclosure?.click());
+    expect(disclosure?.getAttribute("aria-expanded")).toBe("true");
+    expect(trace.textContent).toContain(text);
+  },
+);
+
+it("hides the reasoning disclosure when the reply has no readable reasoning", () => {
+  const reply = textMessage("reply", "bot", "Tuesday is free.");
+  render({
+    ...baseProps([
+      {
+        ...reply,
+        reasoning: {
+          text: " \n",
+          durationMs: 34_000,
+          startedAt: at(0),
+          endedAt: new Date(Date.parse(at(0)) + 34_000).toISOString(),
+        },
+      },
+    ]),
+    running: false,
+  });
+  expect(container.textContent).toContain("Tuesday is free.");
+  expect(container.querySelector('[data-testid="thinking-trace"]')).toBeNull();
+});
 
 function selectText(element: Element, text: string, notify = true) {
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
@@ -164,7 +239,7 @@ it("shares the armed quote action with the pill and replaces quotes on new selec
     });
     return <Transcript {...props} onQuoteShortcutChange={register} />;
   }
-  act(() => root.render(<Harness />));
+  act(() => renderWithQueries(<Harness />));
   const press = () => {
     const event = new KeyboardEvent("keydown", {
       key: "L",
@@ -205,7 +280,7 @@ it("shares the armed quote action with the pill and replaces quotes on new selec
 it("keeps the quote draft for an Escape another handler consumed", () => {
   Range.prototype.getBoundingClientRect = () =>
     ({ top: 100, bottom: 120, left: 100, width: 40 }) as DOMRect;
-  act(() => root.render(<Transcript {...baseProps(history())} />));
+  render(baseProps(history()));
   selectText(container.querySelector('[data-message-id="m2"]')!, "cabins near");
   const pill = () => document.querySelector("[data-quote-selection]");
   expect(pill()).not.toBeNull();
@@ -375,7 +450,7 @@ it("drops the quote pill when an edit removes only one end of the selection", as
 /** Renders outside act, so the first commit is visible before the transition mounts the rest. */
 async function renderFirstFrame(props: ComponentProps<typeof Transcript>) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
-  flushSync(() => root.render(<Transcript {...props} />));
+  flushSync(() => renderWithQueries(<Transcript {...props} />));
   const first = [...container.querySelectorAll("[data-message-id]")].map((row) =>
     row.getAttribute("data-message-id"),
   );
@@ -412,7 +487,7 @@ it("does not spend the first frame on rows hidden tool activity would leave blan
   });
   const props = { ...baseProps([...shown, ...tools]), running: false };
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
-  flushSync(() => root.render(<Transcript {...props} />));
+  flushSync(() => renderWithQueries(<Transcript {...props} />));
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   expect(
     [...container.querySelectorAll("[data-message-id]")].map((row) =>

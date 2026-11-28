@@ -19,6 +19,7 @@ import {
   ExternalConversationPolicySchema,
   UpdateExternalConversationPolicyInput,
 } from "./external-conversations.js";
+import { ToolStepPreviewsSchema } from "./message-blocks.js";
 import { MessageReactionSchema } from "./reactions.js";
 import { SEARCH_QUERY_MAX_LENGTH, SearchQueryOutputSchema } from "./search.js";
 import { ChatAlertSchema, ThreadMessagePageSchema, ThreadSnapshotSchema } from "./thread.js";
@@ -28,6 +29,7 @@ import {
   threadSendWithRoutinesInput,
   threadTarget,
 } from "./thread-send.js";
+import { SavedToolCallSelector, ToolCallDetailSchema } from "./tool-call-detail.js";
 
 export const threadsRpc = {
   threads: {
@@ -53,6 +55,15 @@ export const threadsRpc = {
         }),
       )
       .output(ThreadMessagePageSchema),
+    toolStepPreviews: oc
+      .input(threadTarget.safeExtend({ messageId: Id }))
+      .output(ToolStepPreviewsSchema.nullable()),
+    toolCallDetail: oc
+      .input(threadTarget.safeExtend({ messageId: Id }).and(SavedToolCallSelector))
+      .output(ToolCallDetailSchema.nullable()),
+    liveToolCallDetail: oc
+      .input(threadTarget.safeExtend({ runId: Id, callId: Id }))
+      .output(ToolCallDetailSchema.nullable()),
     subscribe: oc
       .input(threadTarget.safeExtend({ cursor: z.number().int().min(-1) }))
       .output(eventIterator(ProductEventSchema)),

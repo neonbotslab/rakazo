@@ -6,8 +6,9 @@ import type {
   ThreadMessage,
   ThreadSnapshot,
 } from "@rakazo/contracts";
-import { RUN_TRIGGERS } from "@rakazo/contracts";
+import { ReplyReasoningSchema, RUN_TRIGGERS } from "@rakazo/contracts";
 import {
+  applyLiveReasoning,
   isRunTerminalEvent,
   progressMessageId,
   reduceLiveMessageBlocks,
@@ -17,6 +18,8 @@ import {
   stopsRunHelpers,
   subagentBlockFromPayload,
 } from "../messages/events.js";
+import type { LiveReplyTrace } from "../messages/live-reply-trace.js";
+import { applyLiveReplyTrace } from "../messages/live-reply-trace.js";
 import { mergeThreadHistory, upsertMessageById } from "../messages/message-pages.js";
 import { payloadAuthor, replyMetadata } from "../messages/message-replies.js";
 import { applyLiveToolProvenance } from "../messages/tool-result-provenance.js";
@@ -52,7 +55,7 @@ export type LiveThreadMessage = Omit<ThreadMessage, "threadId" | "seq" | "create
   Partial<Pick<ThreadMessage, "threadId" | "seq" | "createdAt">>;
 
 /** The parts of a thread snapshot that live events patch; each app's snapshot extends it. */
-export type LiveThreadSnapshot = {
+export type LiveThreadSnapshot = LiveReplyTrace & {
   threadId: string;
   groupId?: string;
   botId?: string;
@@ -62,6 +65,7 @@ export type LiveThreadSnapshot = {
   run: LiveThreadRun | null;
   activeRuns?: LiveThreadRun[];
   liveToolCalls?: ThreadSnapshot["liveToolCalls"];
+  liveReasoning?: ThreadSnapshot["liveReasoning"];
   members?: { botId: string; status?: string }[];
 };
 
@@ -73,7 +77,10 @@ export function activeThreadRuns<R extends LiveThreadRun>(
   return snapshot?.activeRuns ?? (snapshot?.run ? [snapshot.run] : []);
 }
 
-export function isThreadSnapshotEvent(event: { type: string }): boolean {
+export function isThreadSnapshotEvent(event: {
+  type: string;
+  payload?: Record<string, unknown>;
+}): boolean {
   return (
     event.type === "thread.cleared" ||
     event.type === "thread.progress" ||
@@ -84,6 +91,10 @@ export function isThreadSnapshotEvent(event: { type: string }): boolean {
     event.type === "thread.message.created" ||
     event.type === "thread.message.updated" ||
     event.type === "run.started" ||
+    event.type === "run.checkpointed" ||
+    (event.type === "thread.meta" &&
+      (event.payload?.reasoningChanged === true ||
+        event.payload?.traceReasoningChanged === true)) ||
     event.type === "run.waiting_input" ||
     event.type === "computer.takeover.requested" ||
     event.type === "computer.takeover.released" ||
@@ -110,6 +121,22 @@ function reduce(prev: LiveThreadSnapshot, event: ThreadSnapshotEvent): LiveThrea
   // The replay cursor follows every applied event, including ones that change nothing visible.
   const cursor = event.seq ?? prev.cursor;
   const advanced = () => (cursor === prev.cursor ? prev : { ...prev, cursor });
+  const liveReasoning = applyLiveReasoning(prev.liveReasoning, event);
+  if (liveReasoning !== prev.liveReasoning) prev = { ...prev, liveReasoning };
+  const settled = stopsRunHelpers(event);
+  const trace = applyLiveReplyTrace(
+    { liveTrace: prev.liveTrace, liveTracePending: prev.liveTracePending },
+    event,
+    settled,
+  );
+  if (trace.liveTrace !== prev.liveTrace || trace.liveTracePending !== prev.liveTracePending)
+    prev = { ...prev, ...trace };
+  if (
+    event.type === "run.checkpointed" ||
+    (event.type === "thread.meta" &&
+      (payload.reasoningChanged === true || payload.traceReasoningChanged === true))
+  )
+    return advanced();
   if (
     prev.run?.retryable &&
     ((event.type === "thread.message.created" && payload.role === "user") ||
@@ -118,7 +145,7 @@ function reduce(prev: LiveThreadSnapshot, event: ThreadSnapshotEvent): LiveThrea
     // Group chats can retain the failure banner after the conversation has moved on.
     prev = { ...prev, run: { ...prev.run, retryable: false } };
   }
-  if (stopsRunHelpers(event)) {
+  if (settled) {
     const messages = settleRunSubagents(prev.messages, event.runId);
     const liveToolCalls = updateRunToolCalls(prev.liveToolCalls, event.runId, undefined);
     if (messages !== prev.messages || liveToolCalls !== prev.liveToolCalls)
@@ -382,6 +409,7 @@ function reduce(prev: LiveThreadSnapshot, event: ThreadSnapshotEvent): LiveThrea
     const blocks = (payload.blocks as ThreadMessage["blocks"] | undefined) ?? [];
     const id = String(payload.messageId ?? event.id ?? `msg:${cursor ?? 0}`);
     const known = prev.messages.find((message) => message.id === id);
+    const reasoning = ReplyReasoningSchema.safeParse(payload.reasoning).data ?? known?.reasoning;
     // The message's own seq, which a pending send matches to recognize its echo.
     const seq = typeof payload.seq === "number" ? payload.seq : known?.seq;
     const next: LiveThreadMessage = {
@@ -391,6 +419,7 @@ function reduce(prev: LiveThreadSnapshot, event: ThreadSnapshotEvent): LiveThrea
       ...(seq === undefined ? {} : { seq }),
       role: (payload.role as ThreadMessage["role"] | undefined) ?? "bot",
       blocks,
+      ...(reasoning && { reasoning }),
       botId: event.botId ?? (typeof payload.botId === "string" ? payload.botId : undefined),
       runId: event.runId,
       // An update can leave the call id out — the `end_call` marker does — so keep the one

@@ -93,6 +93,18 @@ const TABLES: TableSpec[] = [
       Prisma.sql`UPDATE messages SET blocks = ${JSON.stringify(row.blocks)}::jsonb, "searchTokens" = NULL WHERE id = ${id}`,
   },
   {
+    model: "Message",
+    delegate: "message",
+    columns: ["reasoning"],
+    json: true,
+    scan: (cursor, limit) => Prisma.sql`
+      SELECT m.id, jsonb_build_array(m.reasoning) AS values, t."spaceId", m."threadId" AS owner
+      FROM messages m JOIN threads t ON t.id = m."threadId"
+      WHERE m.id > ${cursor} AND m.reasoning IS NOT NULL ORDER BY m.id LIMIT ${limit}`,
+    writePlaintext: (id, row) =>
+      Prisma.sql`UPDATE messages SET reasoning = ${JSON.stringify(row.reasoning)}::jsonb WHERE id = ${id}`,
+  },
+  {
     // A reply's kept tool calls: scalar ciphertext beside the blocks, never search-indexed.
     model: "Message",
     delegate: "message",
@@ -115,6 +127,17 @@ const TABLES: TableSpec[] = [
       WHERE id > ${cursor} ORDER BY id LIMIT ${limit}`,
     writePlaintext: (id, row) =>
       Prisma.sql`UPDATE events SET payload = ${JSON.stringify(row.payload)}::jsonb WHERE id = ${id}`,
+  },
+  {
+    model: "Event",
+    delegate: "event",
+    columns: ["toolCallDetail"],
+    json: true,
+    scan: (cursor, limit) => Prisma.sql`
+      SELECT id, jsonb_build_array("toolCallDetail") AS values, "spaceId", "threadId" AS owner
+      FROM events WHERE id > ${cursor} AND "toolCallDetail" IS NOT NULL ORDER BY id LIMIT ${limit}`,
+    writePlaintext: (id, row) =>
+      Prisma.sql`UPDATE events SET "toolCallDetail" = ${JSON.stringify(row.toolCallDetail)}::jsonb WHERE id = ${id}`,
   },
   {
     model: "MemoryDocument",
@@ -406,6 +429,9 @@ export async function contentEncryptionStatus(
       WHEN 'object' THEN jsonb_exists(payload, '$sealed')
       WHEN 'array' THEN jsonb_array_length(payload) = 0 OR jsonb_exists(payload->0, '$sealed')
       ELSE false END) FROM events
+    UNION ALL
+    SELECT 'events.toolCallDetail', count(*) FILTER (WHERE "toolCallDetail" IS NOT NULL),
+      count(*) FILTER (WHERE NOT jsonb_exists("toolCallDetail", '$sealed')) FROM events
     UNION ALL
     SELECT 'memory_documents', count(*), count(*) FILTER (WHERE content NOT LIKE 'rkz1:%') FROM memory_documents
     UNION ALL

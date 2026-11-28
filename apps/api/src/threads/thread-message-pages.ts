@@ -1,5 +1,5 @@
 import type { MessageAuthor, ThreadMessage, ThreadMessagePage } from "@rakazo/contracts";
-import { MessageBlock as MessageBlockSchema } from "@rakazo/contracts";
+import { MessageBlock as MessageBlockSchema, ReplyReasoningSchema } from "@rakazo/contracts";
 import {
   BACKGROUND_RUN_TRIGGERS,
   callIdFromClientNonce,
@@ -9,7 +9,12 @@ import {
 } from "@rakazo/core";
 import { messageReplyPreview } from "@rakazo/core/message-quote";
 import type { Prisma, PrismaClient } from "@rakazo/db";
-import { loadMessageAuthors, storedMessageBlocks } from "@rakazo/db";
+import {
+  loadMessageAuthors,
+  ownToolStepMessageRuns,
+  readJsonColumn,
+  storedMessageBlocks,
+} from "@rakazo/db";
 
 type MessageDb = PrismaClient | Prisma.TransactionClient;
 
@@ -29,6 +34,7 @@ export async function loadMessagePage(
   around?: { messageId?: string; seq?: number },
   includePeerRuns = false,
   includePeerReceipts = false,
+  viewerId?: string,
 ): Promise<ThreadMessagePage> {
   if (around) {
     let targetSeq = around.seq;
@@ -48,6 +54,7 @@ export async function loadMessagePage(
         orderBy: { seq: "asc" },
         take: pageSize,
         include: { replyTo: { select: replySelection } },
+        omit: { reasoning: false },
       });
       const truncated = rows.length >= pageSize;
       const coveredThroughSeq = truncated ? (rows[rows.length - 1]?.seq ?? maxSeq) : maxSeq;
@@ -64,7 +71,7 @@ export async function loadMessagePage(
       const messages = includePeerRuns ? rows : await withoutPeerRunMessages(prisma, rows);
       return {
         threadId,
-        messages: await toThreadMessages(prisma, messages),
+        messages: await toThreadMessages(prisma, messages, threadId, viewerId),
         olderCursor: older ? (first?.seq ?? null) : null,
         coveredThroughSeq,
       };
@@ -81,6 +88,7 @@ export async function loadMessagePage(
       orderBy: { seq: "desc" },
       take: pageSize + 1,
       include: { replyTo: { select: replySelection } },
+      omit: { reasoning: false },
     });
     const hasOlder = rows.length > pageSize;
     const pageRows = rows.slice(0, pageSize).reverse();
@@ -93,7 +101,7 @@ export async function loadMessagePage(
     if (hasSubstantive || includePeerReceipts || !hasOlder || includePeerRuns) {
       return {
         threadId,
-        messages: await toThreadMessages(prisma, visibleRows),
+        messages: await toThreadMessages(prisma, visibleRows, threadId, viewerId),
         olderCursor: hasOlder ? (pageRows[0]?.seq ?? null) : null,
       };
     }
@@ -266,6 +274,7 @@ type MessageRow = {
   seq: number;
   role: string;
   blocks: Prisma.JsonValue;
+  reasoning?: Prisma.JsonValue;
   botId: string | null;
   authorUserId?: string | null;
   replyToMessageId: string | null;
@@ -282,12 +291,33 @@ type MessageRow = {
   createdAt: Date;
 };
 
-async function toThreadMessages(prisma: MessageDb, rows: MessageRow[]): Promise<ThreadMessage[]> {
+async function toThreadMessages(
+  prisma: MessageDb,
+  rows: MessageRow[],
+  threadId: string,
+  viewerId?: string,
+): Promise<ThreadMessage[]> {
   const authors = await loadMessageAuthors(
     prisma,
     rows.flatMap((row) => [row.authorUserId, row.replyTo?.authorUserId]),
   );
-  return rows.map((row) => toThreadMessage(row, authors));
+  const messages = rows.map((row) => toThreadMessage(row, authors));
+  if (!viewerId) return messages;
+  const toolReplies = messages.filter(
+    (message) =>
+      message.role === "bot" &&
+      message.runId &&
+      message.blocks.some((block) => block.kind === "steps"),
+  );
+  const owned = await ownToolStepMessageRuns(
+    prisma,
+    { threadId, userId: viewerId },
+    toolReplies.map(({ id }) => id),
+  );
+  for (const message of toolReplies) {
+    if (owned.has(message.id)) message.canInspectToolSteps = true;
+  }
+  return messages;
 }
 
 function toThreadMessage(row: MessageRow, authors: Map<string, MessageAuthor>): ThreadMessage {
@@ -305,12 +335,22 @@ function toThreadMessage(row: MessageRow, authors: Map<string, MessageAuthor>): 
         ? null
         : undefined;
   const author = row.authorUserId ? authors.get(row.authorUserId) : undefined;
+  const reasoning =
+    row.reasoning == null
+      ? null
+      : readJsonColumn(
+          ReplyReasoningSchema.nullable(),
+          row.reasoning,
+          { table: "messages", column: "reasoning", id: row.id },
+          { fallback: null },
+        );
   return {
     id: row.id,
     threadId: row.threadId,
     seq: row.seq,
     role: row.role as ThreadMessage["role"],
     blocks: storedMessageBlocks(row),
+    ...(reasoning && { reasoning }),
     botId: row.botId ?? undefined,
     ...(author ? { author } : {}),
     replyToMessageId: row.replyToMessageId ?? undefined,

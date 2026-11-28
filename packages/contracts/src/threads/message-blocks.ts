@@ -11,6 +11,7 @@ import { McpTransportSchema } from "../integrations/mcp.js";
 import { McpAppCspSchema } from "../integrations/mcp-app.js";
 import { OutgoingDraft } from "../integrations/outgoing-draft.js";
 import { ToolQuestionSchema } from "../integrations/tool-question.js";
+import { ReplyTraceEntrySchema } from "./reply-trace.js";
 
 export const MessageRole = z.enum(["user", "bot", "system"]);
 export const BotMessageIntent = z.enum(["request", "result", "question", "status", "fyi"]);
@@ -276,6 +277,7 @@ export const MessageBlock = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("steps"),
+    trace: z.array(ReplyTraceEntrySchema).optional(),
     steps: z.array(
       z.object({
         label: z.string(),
@@ -445,6 +447,8 @@ export const MessageBlock = z.discriminatedUnion("kind", [
     intent: BotMessageIntent.optional(),
     /** Sender-thread echo this delivery answers, when applicable. */
     returnToMessageId: Id.optional(),
+    /** Provenance for a connected handoff between bots of the same account. */
+    senderRunId: Id.optional(),
     /** Links in a bot-started chain; absent when a person started it. */
     hop: z.number().int().nonnegative().optional(),
   }),
@@ -453,6 +457,7 @@ export type MessageBlock = z.infer<typeof MessageBlock>;
 
 /** One call a reply kept for the bot's later turns: what it was sent and what came back. */
 export const ToolStepCallSchema = z.object({
+  callId: z.string().optional(),
   /** The call's arguments as JSON. */
   arguments: z.string().optional(),
   result: z.string().optional(),
@@ -465,13 +470,29 @@ export type ToolStepCall = z.infer<typeof ToolStepCallSchema>;
 
 /**
  * What a bot reply's tool calls were sent and returned, for its later runs to replay. Stored
- * encrypted beside the message, never in its blocks, so clients never receive it. One entry per
+ * encrypted beside the message, apart from the blocks in the transcript. One entry per
  * step of the message's steps blocks, in order; null for a step whose calls were not all kept.
  */
 export const ToolHistorySchema = z.object({
   steps: z.array(z.object({ tool: z.string(), calls: z.array(ToolStepCallSchema) }).nullable()),
 });
 export type ToolHistory = z.infer<typeof ToolHistorySchema>;
+
+export const TOOL_STEP_PREVIEW_LENGTH = 150;
+const ToolStepPreviewSchema = z.object({
+  tool: z.string().max(TOOL_STEP_PREVIEW_LENGTH),
+  input: z.string().max(TOOL_STEP_PREVIEW_LENGTH).optional(),
+  output: z.string().max(TOOL_STEP_PREVIEW_LENGTH).optional(),
+  failed: z.number().int().positive().optional(),
+});
+export type ToolStepPreview = z.infer<typeof ToolStepPreviewSchema>;
+
+/** One preview of the last call per step, in transcript order. Available to the run starter. */
+export const ToolStepPreviewsSchema = z.object({
+  steps: z.array(ToolStepPreviewSchema.nullable()),
+});
+export type ToolStepPreviews = z.infer<typeof ToolStepPreviewsSchema>;
+
 /** A step as a run replays it: what the UI shows, with its tool and kept calls when it has them. */
 export type HistoryToolStep = Extract<MessageBlock, { kind: "steps" }>["steps"][number] & {
   tool?: string;
