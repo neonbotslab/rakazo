@@ -26,6 +26,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useCallSession } from "../../../lib/calls/call-session";
+import { COMPOSER_CONTENT_PADDING } from "../../../lib/chat/transcript-layout";
 import { attachmentPickerAccept } from "../../../lib/composer/attachment-picker-accept";
 import {
   appendComposerDraftText,
@@ -651,7 +652,7 @@ const ComposerBody = memo(function Composer({
     <fieldset
       ref={setFieldset}
       aria-label={t`Message composer`}
-      className={`relative z-30 m-0 min-w-0 border-0 ${docked ? "p-0" : "px-3 pb-4 pt-0 md:px-[max(1.5rem,calc((100%_-_60rem)/2))] md:pb-6"} [&>*]:pointer-events-auto ${fileDragActive ? "pointer-events-auto" : "pointer-events-none"}`}
+      className={`relative z-30 m-0 min-w-0 border-0 ${docked ? "p-0" : `${COMPOSER_CONTENT_PADDING} pb-4 pt-0 md:pb-6`} [&>*]:pointer-events-auto ${fileDragActive ? "pointer-events-auto" : "pointer-events-none"}`}
     >
       {fileDropOverlay}
       <div role="status" data-testid="composer-announcement" className="sr-only">

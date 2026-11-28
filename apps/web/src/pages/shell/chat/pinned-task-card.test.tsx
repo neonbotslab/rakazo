@@ -5,7 +5,6 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { activeTaskCards } from "../../../lib/plugin-host/active-task-cards";
 import { PinnedTaskCard } from "./pinned-task-card";
 
 let container: HTMLDivElement;
@@ -21,89 +20,119 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
-const oldest: HostPluginTaskCard = {
-  id: "first",
-  title: "Read the draft",
-  status: "starting",
-  startedAt: 1,
-  href: "https://example.test/first",
-};
-const middle: HostPluginTaskCard = {
-  ...oldest,
-  id: "middle",
-  title: "Check references",
-  status: "waiting",
-  startedAt: 2,
-  href: "https://example.test/middle",
+const older: HostPluginTaskCard = {
+  id: "earlier",
+  title: "Check the references",
+  status: "awaitingApproval",
+  startedAt: 1_000,
+  href: "https://example.test/tasks/earlier",
 };
 const newest: HostPluginTaskCard = {
-  ...oldest,
-  id: "latest",
-  title: "Summarize notes",
+  id: "newest",
+  title: "Review the draft",
   status: "running",
-  startedAt: 3,
-  href: "https://example.test/latest",
+  startedAt: 2_000,
+  href: "https://example.test/tasks/newest",
 };
 
 function render(...tasks: HostPluginTaskCard[]) {
-  act(() => root.render(<PinnedTaskCard tasks={activeTaskCards(tasks)} />));
+  act(() => root.render(<PinnedTaskCard tasks={tasks} />));
 }
 
-function pageTask(button: "Next task" | "Previous task") {
-  const control = container.querySelector<HTMLButtonElement>(`button[aria-label="${button}"]`);
-  expect(control).not.toBeNull();
-  act(() => control?.click());
+function row(task: HostPluginTaskCard): HTMLButtonElement {
+  const button = Array.from(
+    container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
+  ).find((control) => control.textContent?.includes(task.title));
+  if (!button) throw new Error(`Missing task row for ${task.title}`);
+  return button;
 }
 
-function expectTask(task: HostPluginTaskCard, page?: string) {
-  const links = container.querySelectorAll("a");
-  expect(links).toHaveLength(1);
-  expect(links[0]?.getAttribute("href")).toBe(task.href);
-  expect(links[0]?.textContent).toContain(task.title);
-  expect(container.querySelector('[role="status"]')?.textContent).toBe(page);
+function click(button: HTMLElement) {
+  act(() => button.click());
 }
 
-it("hides the card when every task has ended", () => {
-  render(
-    { ...oldest, status: "done" },
-    { ...middle, status: "failed" },
-    { ...newest, status: "lost" },
-  );
+it("renders nothing when the chat has no task cards", () => {
+  render();
   expect(container.childElementCount).toBe(0);
 });
 
-it("shows one active task without pagination", () => {
-  render(newest, { ...middle, status: "done" });
-  expectTask(newest);
-  expect(container.querySelector("button")).toBeNull();
+it("shows a working task as a collapsed row", () => {
+  render(newest);
+  expect(row(newest).getAttribute("aria-expanded")).toBe("false");
+  expect(row(newest).textContent).toContain("Working");
+  expect(container.textContent).not.toContain("Open task");
 });
 
-it("pages through three active tasks with approval first", () => {
-  const approval = { ...oldest, status: "awaitingApproval" } satisfies HostPluginTaskCard;
-  render(middle, newest, approval);
-  expectTask(approval, "1 of 3");
-  expect(container.textContent).toContain("Awaiting approval");
-  pageTask("Next task");
-  expectTask(newest, "2 of 3");
-  pageTask("Next task");
-  expectTask(middle, "3 of 3");
-  pageTask("Previous task");
-  expectTask(newest, "2 of 3");
+it("updates elapsed time locally without a new task snapshot", () => {
+  vi.useFakeTimers({ now: 254_000 });
+  render(newest);
+  expect(row(newest).textContent).toContain("4m 12s");
+  act(() => vi.advanceTimersByTime(1_000));
+  expect(row(newest).textContent).toContain("4m 13s");
 });
 
-it("keeps the shown task when its position changes and clamps when it ends", () => {
-  render(newest, middle, oldest);
-  pageTask("Next task");
-  expectTask(middle, "2 of 3");
+it("shows the newest task and reveals the older task as an expandable row", () => {
+  render(older, newest);
+  expect(row(newest).textContent).toContain("+1");
+  expect(container.textContent).not.toContain(older.title);
 
-  const approval = { ...oldest, status: "awaitingApproval" } satisfies HostPluginTaskCard;
-  render(newest, middle, approval);
-  expectTask(middle, "3 of 3");
+  click(row(newest));
+  const olderRow = row(older);
+  expect(olderRow.getAttribute("aria-expanded")).toBe("false");
+  click(olderRow);
+  expect(olderRow.getAttribute("aria-expanded")).toBe("true");
+  expect(container.textContent).toContain("Needs your approval to continue.");
+});
 
-  render(newest, { ...middle, status: "done" }, approval);
-  expectTask(newest, "2 of 2");
-  render(newest, middle, approval);
-  expectTask(newest, "2 of 3");
+it.each([
+  ["waiting", "Waiting for you"],
+  ["awaitingApproval", "Needs your approval"],
+] as const)("shows the %s status and a separate Open task action", (status, label) => {
+  render({ ...newest, status });
+  expect(row(newest).textContent).toContain(label);
+  const action = [...container.querySelectorAll("a,button")].find(
+    (element) => element.textContent?.trim() === "Open task",
+  );
+  expect(action).toBeDefined();
+  expect(row(newest).contains(action ?? null)).toBe(false);
+});
+
+it("retains an ended task until dismissal and keeps it dismissed when cards refresh", () => {
+  render(newest);
+  const done = { ...newest, status: "done", endedAt: 72_000 } satisfies HostPluginTaskCard;
+  render(done);
+  expect(row(done).textContent).toContain("Done");
+  click(row(done));
+  expect(container.textContent).toContain("Finished in 1m 10s.");
+  const dismiss = container.querySelector<HTMLButtonElement>('button[aria-label="Dismiss task"]');
+  if (!dismiss) throw new Error("Missing dismiss action");
+  click(dismiss);
+  render({ ...done });
+  expect(container.textContent).not.toContain(done.title);
+});
+
+it("toggles details by click and collapses with Escape without moving focus off the row", () => {
+  render(newest);
+  const disclosure = row(newest);
+  act(() => disclosure.focus());
+  click(disclosure);
+  expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+  click(disclosure);
+  expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+  click(disclosure);
+  act(() =>
+    disclosure.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    ),
+  );
+  expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(disclosure);
 });
