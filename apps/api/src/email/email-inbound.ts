@@ -159,6 +159,7 @@ export async function receiveBotEmail(deps: EmailInboundDeps, recipient: string,
           emailSenders: { in: allowed },
         },
         select: {
+          id: true,
           name: true,
           prompt: true,
           modelProvider: true,

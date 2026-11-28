@@ -45,6 +45,7 @@ import {
 import { contentEncryptionOf, loadSpaceContentKeys } from "../encryption/content-encryption.js";
 import { cancelRunsInTransaction, conversationRunsWhere } from "../runs/cancel-runs.js";
 import { HOLDS_CHAT } from "../runs/chat-holding-runs.js";
+import { linkRunRoutines } from "../runs/run-routine-links.js";
 import { deleteRunSecretsInTransaction } from "../runs/run-secrets.js";
 import { isRunResponse, readRunTimingFields } from "../runs/run-timing.js";
 import { RUN_TURN_CHECKPOINT_KIND } from "../runs/run-turn-checkpoint.js";
@@ -233,6 +234,8 @@ export interface SendUserMessageInput {
   createRun?: boolean;
   /** When true, start a new run even if the bot is already busy (team-chat delivery). */
   allowParallelRun?: boolean;
+  /** Routines matched by this inbound delivery. */
+  routineIds?: string[];
   /** Model every routine in an inbound delivery agreed on. */
   modelPin?: {
     modelProvider: string;
@@ -604,6 +607,7 @@ export async function sendUserMessage(
               : {}),
           },
         });
+        await linkRunRoutines(tx, run, input.routineIds ?? []);
         if (input.linkMessageToRun) {
           await tx.message.update({ where: { id: message.id }, data: { runId: run.id } });
         }
@@ -616,6 +620,7 @@ export async function sendUserMessage(
             userId: input.userId,
             // External deliveries retain their origin and never become app follow-ups.
             runId: held ? null : busy.id,
+            routineIds: input.routineIds,
             ...(input.trigger === "messaging" || input.trigger === "webhook"
               ? { originTrigger: input.trigger }
               : {}),

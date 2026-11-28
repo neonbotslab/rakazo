@@ -24,15 +24,17 @@ export async function listRoutineRuns(
 
   const rows = await prisma.run.findMany({
     where: {
-      routineId,
       botId: routine.botId,
       spaceId: actor.spaceId,
+      OR: [{ routineId }, { routineLinks: { some: { routineId } } }],
       ...(before
         ? {
-            OR: [
-              { createdAt: { lt: new Date(before.createdAt) } },
-              { createdAt: new Date(before.createdAt), id: { lt: before.id } },
-            ],
+            AND: {
+              OR: [
+                { createdAt: { lt: new Date(before.createdAt) } },
+                { createdAt: new Date(before.createdAt), id: { lt: before.id } },
+              ],
+            },
           }
         : {}),
     },

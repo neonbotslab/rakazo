@@ -27,6 +27,7 @@ export type WebhookEvents = {
     trigger: "webhook";
     clientNonce?: string;
     allowParallelRun?: boolean;
+    routineIds?: SendUserMessageInput["routineIds"];
     modelPin?: {
       modelProvider: string;
       modelId: string;
@@ -249,6 +250,7 @@ export async function deliverWebhookEvent(
     prompt: string;
     attachmentBlocks?: Extract<MessageBlock, { kind: "file" | "image" }>[];
     routines: Array<{
+      id: string;
       name: string;
       prompt: string;
       modelProvider: string | null;
@@ -296,6 +298,7 @@ export async function deliverWebhookEvent(
     ],
     prompt: promptText,
     trigger: "webhook",
+    routineIds: input.routines.map((routine) => routine.id),
     clientNonce,
     ...(input.allowParallelRun ? { allowParallelRun: true } : {}),
     ...(input.claim ? { claim: input.claim } : {}),

@@ -15,6 +15,7 @@ import {
   withTransactionRetry,
 } from "../database/transaction-retry.js";
 import { HOLDS_CHAT } from "../runs/chat-holding-runs.js";
+import { linkRunRoutines } from "../runs/run-routine-links.js";
 import { appendEventInTransaction } from "./events.js";
 import { mayBeChannelMessage, readMessageBlocks, storedMessageBlocks } from "./message-blocks.js";
 import { createThreadMessageInTransaction } from "./messages.js";
@@ -386,6 +387,11 @@ export async function createPendingSteeringRun(
       ...(modelPin ?? {}),
     },
   });
+  await linkRunRoutines(
+    tx,
+    run,
+    batch.flatMap((item) => item.routineIds ?? []),
+  );
   await tx.steeringMessage.updateMany({
     where: { id: { in: batch.map((item) => item.id) }, runId: null },
     data: { runId: run.id, claimedAt: null },

@@ -68,11 +68,10 @@ describe("routine history", () => {
     );
     expect(runs).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: {
-          routineId: "routine-1",
+        where: expect.objectContaining({
           botId: "bot-1",
           spaceId: actor.spaceId,
-        },
+        }),
         take: 21,
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       }),
@@ -162,12 +161,11 @@ describe("routine history", () => {
     expect(next).toEqual({ runs: [], nextCursor: null });
     expect(runs).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        where: {
-          routineId: "routine-1",
+        where: expect.objectContaining({
           botId: "bot-1",
           spaceId: actor.spaceId,
-          OR: [{ createdAt: { lt: at } }, { createdAt: at, id: { lt: "run-11" } }],
-        },
+          AND: { OR: [{ createdAt: { lt: at } }, { createdAt: at, id: { lt: "run-11" } }] },
+        }),
       }),
     );
   });

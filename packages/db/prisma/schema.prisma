@@ -1389,6 +1389,7 @@ model Run {
   nativeCalendarRequests NativeCalendarRequest[]
   steeringMessages     SteeringMessage[]
   externalMessage      ExternalMessage?
+  routineLinks         RunRoutine[]
 
   @@unique([spaceId, clientNonce])
   @@index([status, wakeAt])
@@ -1406,6 +1407,17 @@ model Run {
   // Partial index runs_helper_outcome_pending_idx (unreturned background-helper outcomes) is created in SQL.
   @@index([routineId, createdAt])
   @@map("runs")
+}
+
+model RunRoutine {
+  routineId String
+  routine   Routine @relation(fields: [routineId], references: [id], onDelete: Cascade)
+  runId     String
+  run       Run     @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@id([routineId, runId])
+  @@index([runId])
+  @@map("run_routines")
 }
 
 model RunTerminalEvent {
@@ -1440,6 +1452,8 @@ model SteeringMessage {
   modelProvider String?
   modelId       String?
   thinkingLevel String?
+  /// Routines matched before an inbound delivery had to wait for its run.
+  routineIds String[] @default([])
   claimedAt DateTime?
   createdAt DateTime @default(now())
 
@@ -1687,6 +1701,7 @@ model Routine {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   runs           Run[]
+  runLinks       RunRoutine[]
 
   @@index([active, nextRunAt])
   @@index([spaceId, botId])
