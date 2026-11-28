@@ -174,6 +174,21 @@ async function reviewStates(page: Page, testInfo: TestInfo, width: number) {
     for (const theme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: theme });
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      if (count === 4) {
+        const selectedDot = pager.locator('button[aria-current="true"] span');
+        const colors = await selectedDot.evaluate((dot) => {
+          const swatch = document.createElement("span");
+          swatch.style.color = "var(--link)";
+          dot.appendChild(swatch);
+          const expected = getComputedStyle(swatch).color;
+          const actual = getComputedStyle(dot).backgroundColor;
+          swatch.remove();
+          return { actual, expected };
+        });
+        expect
+          .soft(colors.actual, `Selected dot uses the ${theme} link color`)
+          .toBe(colors.expected);
+      }
       await captureScreenshot(page, testInfo, `tasks-${count}-${width}-${theme}`);
     }
   }
@@ -201,6 +216,10 @@ async function reviewStates(page: Page, testInfo: TestInfo, width: number) {
   await setCards(...four);
   await dots.last().click();
   await expect(link).toHaveAttribute("href", cards.third.href);
+  const surface = await card.locator('[data-slot="card"]').boundingBox();
+  const dismiss = await card.getByRole("button", { name: "Dismiss task" }).boundingBox();
+  expect(surface!.height).toBeGreaterThan(dismiss!.height);
+  expect(dismiss!.y).toBeCloseTo(surface!.y, 0);
   await setCards(
     ...four.map<HostPluginTaskCard>((task) =>
       task.id === cards.third.id

@@ -155,7 +155,7 @@ export function PinnedTaskCard({
                       aria-hidden="true"
                       className={cn(
                         "size-2 rounded-full",
-                        selected ? "bg-foreground" : "ring-1 ring-muted-foreground ring-inset",
+                        selected ? "bg-link" : "ring-1 ring-muted-foreground ring-inset",
                       )}
                     />
                   </Button>

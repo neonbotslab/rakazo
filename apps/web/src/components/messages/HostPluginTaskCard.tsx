@@ -62,7 +62,7 @@ export const HostPluginTaskCardView = memo(function HostPluginTaskCardView({
       <Card
         size="sm"
         className={cn(
-          "max-h-[min(7.5rem,25dvh)] w-full flex-row items-center gap-0 overflow-y-auto py-0",
+          "max-h-[min(7.5rem,25dvh)] w-full flex-row items-start gap-0 overflow-y-auto py-0",
           needsApproval && "ring-warning/40",
           className,
         )}
