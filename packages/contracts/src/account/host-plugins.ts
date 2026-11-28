@@ -36,7 +36,16 @@ export type PluginNoticeKind = z.infer<typeof PluginNoticeKindSchema>;
 export const HostPluginTaskCardSchema = z.object({
   id: z.string().min(1).max(180),
   title: z.string().trim().min(1).max(240),
-  status: z.enum(["starting", "running", "waiting", "awaitingApproval", "done", "failed", "lost"]),
+  status: z.enum([
+    "starting",
+    "staged",
+    "running",
+    "waiting",
+    "awaitingApproval",
+    "done",
+    "failed",
+    "lost",
+  ]),
   startedAt: z.number().int().nonnegative(),
   endedAt: z.number().int().nonnegative().optional(),
   box: z.string().trim().min(1).max(120).optional(),

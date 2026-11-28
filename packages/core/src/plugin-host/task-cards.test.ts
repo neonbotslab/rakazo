@@ -10,10 +10,16 @@ const task: HostPluginTaskCard = {
   href: "https://example.test/tasks/older",
 };
 
-it("orders unfinished cards before finished cards", () => {
+it("orders waiting, running and staged cards before finished cards", () => {
   const latestDone = { ...task, id: "latest", status: "done", startedAt: 3, endedAt: 5 } as const;
   const working = { ...task, id: "working", status: "running", startedAt: 2 } as const;
-  expect(pickTaskCards([working, task, latestDone])).toEqual([working, task, latestDone]);
+  const staged = { ...task, id: "staged", status: "staged", startedAt: 4 } as const;
+  expect(pickTaskCards([working, staged, task, latestDone])).toEqual([
+    task,
+    working,
+    staged,
+    latestDone,
+  ]);
 });
 
 it("omits a dismissed card without changing the input", () => {
@@ -35,10 +41,10 @@ it("keeps only the three newest finished cards alongside unfinished cards", () =
     task,
   ];
   const expected = [
-    "running",
-    "starting",
     "waiting",
     "older",
+    "running",
+    "starting",
     "finished-latest",
     "finished-tie-a",
     "finished-tie-b",

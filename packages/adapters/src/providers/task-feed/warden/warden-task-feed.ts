@@ -54,9 +54,10 @@ function taskStatus(data: z.infer<typeof wireTask>): HostPluginTaskCard["status"
     case "awaiting_approval":
       return "awaitingApproval";
     case "starting":
+      return awaitingInput ? "waiting" : "starting";
     case "queued":
     case "staged":
-      return awaitingInput ? "waiting" : "starting";
+      return awaitingInput ? "waiting" : "staged";
     case "running":
       if (awaitingInput) return "waiting";
       return data.turn_done === true || data.turn === "done" ? "done" : "running";

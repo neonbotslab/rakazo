@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
-import { flush } from "@rakazo/core/test-async";
+import { deferred, flush } from "@rakazo/core/test-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { spaceChanged } from "../query/space-changes";
+import { SpaceRpcProvider } from "../query/space-rpc";
 import { useHostPluginChatCards } from "./chat-cards";
 
 const rpc = vi.hoisted(() => ({ list: vi.fn(), cards: vi.fn() }));
@@ -20,8 +21,8 @@ vi.mock("../query/rpc", () => {
 });
 
 function Cards({ spaceId }: { spaceId: string }) {
-  const cards = useHostPluginChatCards("user-1", { id: "bot-1", spaceId });
-  return <div>{cards.map((card) => card.title).join(", ")}</div>;
+  const { tasks } = useHostPluginChatCards("user-1", { id: "bot-1", spaceId });
+  return <div>{tasks.map((card) => card.title).join(", ")}</div>;
 }
 
 it("reads cards only for a supported, enabled plugin and keeps each Space's rows scoped", async () => {
@@ -38,7 +39,9 @@ it("reads cards only for a supported, enabled plugin and keeps each Space's rows
     act(async () => {
       root.render(
         <QueryClientProvider client={client}>
-          <Cards spaceId={spaceId} />
+          <SpaceRpcProvider spaceId={spaceId}>
+            <Cards spaceId={spaceId} />
+          </SpaceRpcProvider>
         </QueryClientProvider>,
       );
     });
@@ -65,6 +68,13 @@ it("reads cards only for a supported, enabled plugin and keeps each Space's rows
     await showing("Task in space-2");
     expect(rpc.cards).toHaveBeenNthCalledWith(1, "space-1", "bot-1");
     expect(rpc.cards).toHaveBeenNthCalledWith(2, "space-2", "bot-1");
+
+    const returned = deferred<Array<{ id: string; title: string }>>();
+    rpc.cards.mockReturnValueOnce(returned.promise);
+    await render("space-1");
+    expect(container.textContent).toBe("");
+    returned.resolve([{ id: "task-2", title: "Updated task in space-1" }]);
+    await showing("Updated task in space-1");
 
     enabled = false;
     await refreshPreferences();

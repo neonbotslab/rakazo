@@ -20,4 +20,4 @@ Onboarding creates Chief. Complete onboarding before testing the composer. The s
 
 ## Pinned task card
 
-Run `verify spec e2e/chat/pinned-task-card.spec.ts`. The spec supplies task cards through the existing chat-card query in a direct chat. It checks that the card keeps the last message above the composer, opens task details and the external-link confirmation, and stays dismissed when a finished card returns in a refresh. It also checks the multiple-task list, group-chat absence, and the touch target. The output directory contains desktop and phone screenshots for the scripted states.
+Run `verify spec e2e/chat/pinned-task-card.spec.ts`. The spec supplies task cards through a fixture for the chat-card RPCs. It checks arrow and dot navigation, touch targets, reduced motion, and the external-link confirmation. It also checks that a dismissal survives refresh, reopening the chat, switching chats, and signing in again. The output contains desktop and touch screenshots in both themes for 0, 1, 4, and 9 eligible tasks, plus a selected task changing status.

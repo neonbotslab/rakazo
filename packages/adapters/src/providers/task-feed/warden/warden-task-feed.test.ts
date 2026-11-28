@@ -82,8 +82,8 @@ describe("task feed HTTP adapter", () => {
     const result = await feed.list();
     expect(result.kind === "ready" && result.tasks.map(({ card }) => card.status)).toEqual([
       "starting",
-      "starting",
-      "starting",
+      "staged",
+      "staged",
       "waiting",
       "awaitingApproval",
       "waiting",

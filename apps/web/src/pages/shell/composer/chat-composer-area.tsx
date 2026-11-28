@@ -72,7 +72,7 @@ export function ChatComposerArea({
   setModelFocusRequest: (request: number) => void;
 }) {
   const { t } = useLingui();
-  const tasks = useHostPluginChatCards(meId, inGroup ? undefined : active);
+  const { tasks, dismissal } = useHostPluginChatCards(meId, inGroup ? undefined : active);
   if (!active && !activeGroup) return null;
   const { replyTarget } = composer;
   const replyTargetName = replyTarget
@@ -86,7 +86,12 @@ export function ChatComposerArea({
   return (
     // Let the transcript show behind the composer's rounded corners when the card is absent.
     <div className="pointer-events-none relative z-30 -mt-7 shrink-0 has-[[data-pinned-task]]:pt-7">
-      <PinnedTaskCard key={chatKey} tasks={tasks} onDismissedLast={focusComposer} />
+      <PinnedTaskCard
+        key={`tasks:${chatKey}`}
+        tasks={tasks}
+        dismissal={dismissal}
+        onDismissedLast={focusComposer}
+      />
       {recordingSkill ? (
         <div className="pointer-events-auto bg-background px-6 pb-2 text-center text-body-sm text-destructive">
           <Trans>Teaching in progress. Stop teaching before sending a new message.</Trans>

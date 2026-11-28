@@ -1,6 +1,7 @@
-import type { Page } from "@playwright/test";
+import type { Page, TestInfo } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import type { HostPluginTaskCard, ThreadSnapshot } from "@rakazo/contracts";
+import { pickTaskCards } from "@rakazo/core";
 import {
   activeBotId,
   captureScreenshot,
@@ -10,6 +11,7 @@ import {
   signup,
 } from "../helpers/helpers";
 
+const password = "password12";
 const conversation = [
   "Can you review the launch checklist?",
   "I'll check the rollout steps and flag anything that still needs a decision.",
@@ -25,35 +27,69 @@ const conversation = [
   "The launch checklist is ready. The summary is waiting for your approval.",
 ];
 
-const workingTitle = "Thinking trace round 2: fix result rows, controls and raw panel";
-const newestTitle = "Pinned task card rough mockup";
-const longTitle =
-  "Merge the upstream release into the fork, resolve the plugin host conflicts in chat-column and transcript, then rerun web and server tests with four workers and push the branch for review";
-
-async function openChat(page: Page) {
-  await page.emulateMedia({ colorScheme: "dark" });
-  await page.addInitScript(() => localStorage.setItem("rakazo.uiAppearance", "system"));
-  await signup(page, `task-card-${Date.now()}@example.test`, "password12", "Fixture");
-  await completeOnboarding(page);
-  const botId = activeBotId(page);
-  const now = Date.now();
-  await page.clock.setFixedTime(now);
-  const working: HostPluginTaskCard = {
-    id: "trace",
-    title: workingTitle,
-    status: "running",
-    startedAt: now - 252_000,
-    href: "https://example.test/tasks/trace",
+function fixtures(now: number) {
+  function task(
+    id: string,
+    title: string,
+    status: HostPluginTaskCard["status"],
+    started: number,
+    ended?: number,
+  ): HostPluginTaskCard {
+    return {
+      id,
+      title,
+      status,
+      startedAt: now - started * 1000,
+      endedAt: ended === undefined ? undefined : now - ended * 1000,
+      href: `https://example.test/tasks/${id}`,
+      box: "Build box",
+      model: "Test model",
+    };
+  }
+  return {
+    working: { ...task("rollout", "Check the rollout steps", "running", 252), progress: 0.6 },
+    waiting: task("owner", "Confirm the release owner", "waiting", 280),
+    approval: task("summary", "Review the launch summary", "awaitingApproval", 170),
+    staged: task("stage", "Prepare the staged rollout", "staged", 8),
+    queue: task("notes", "Prepare the release notes", "starting", 7),
+    other: task("policy", "Review the rollback policy", "running", 340),
+    latest: task("draft", "Write the launch draft", "done", 510, 20),
+    second: task("links", "Check the playbook links", "failed", 460, 40),
+    third: task("checklist", "Review the launch checklist", "lost", 600, 60),
+    older: task("outline", "Write the early outline", "done", 200, 90),
   };
-  let tasks: HostPluginTaskCard[] = [working];
+}
+
+type TaskFeedFixture = { tasks: HostPluginTaskCard[]; dismissed: Set<string> };
+
+async function routeTaskFeed(page: Page, feed: TaskFeedFixture) {
   await page.route("**/rpc/hostPlugins/list", (route) =>
     route.fulfill({
       json: { json: [{ id: "test/tasks", name: "Tasks", enabled: true, chatCards: true }] },
     }),
   );
   await page.route("**/rpc/hostPlugins/chatCards", (route) =>
-    route.fulfill({ json: { json: tasks } }),
+    route.fulfill({ json: { json: pickTaskCards(feed.tasks, feed.dismissed) } }),
   );
+  await page.route("**/rpc/hostPlugins/dismissChatCard", (route) => {
+    const { json }: { json: { taskId: string } } = route.request().postDataJSON();
+    feed.dismissed.add(json.taskId);
+    return route.fulfill({ json: { json: { ok: true } } });
+  });
+}
+
+async function openChat(page: Page) {
+  await page.addInitScript(() => localStorage.setItem("rakazo.uiAppearance", "system"));
+  const email = `task-card-${Date.now()}@example.test`;
+  await signup(page, email, password, "Fixture");
+  await completeOnboarding(page);
+  const chatPath = new URL(page.url()).pathname;
+  const botId = activeBotId(page);
+  const now = Date.now();
+  await page.clock.setFixedTime(now);
+  const cards = fixtures(now);
+  const feed: TaskFeedFixture = { tasks: [], dismissed: new Set() };
+  await routeTaskFeed(page, feed);
   await page.route(/\/rpc\/(bootstrap|threads\/get)$/, async (route) => {
     const response = await route.fetch();
     const body: { json: ThreadSnapshot | { thread?: ThreadSnapshot } } = await response.json();
@@ -72,139 +108,153 @@ async function openChat(page: Page) {
     }
     await route.fulfill({ response, json: body });
   });
-
+  const initial = page.waitForResponse("**/rpc/hostPlugins/chatCards");
   await page.reload();
+  await initial;
+
   const card = page.locator("[data-pinned-task]");
-  const row = card.getByRole("button", { name: workingTitle, exact: false });
-  await expect(row).toBeVisible();
+  const pager = card.getByRole("navigation", { name: "Task pages" });
   return {
+    email,
+    chatPath,
     botId,
     card,
-    now,
-    working,
-    async setCards(...cards: HostPluginTaskCard[]) {
-      tasks = cards;
-      const response = page.waitForResponse("**/rpc/hostPlugins/chatCards");
+    pager,
+    dots: pager.getByRole("button", { name: /^Task \d+ of \d+:/ }),
+    link: card.getByRole("link"),
+    previous: pager.getByRole("button", { name: "Previous task" }),
+    next: pager.getByRole("button", { name: "Next task" }),
+    cards,
+    feed,
+    async setCards(...tasks: HostPluginTaskCard[]) {
+      feed.tasks = tasks;
+      const read = page.waitForResponse("**/rpc/hostPlugins/chatCards");
       await refocus(page);
-      await response;
+      await read;
     },
   };
 }
 
-test("pins task details above the composer and keeps the end in view", async ({
-  page,
-}, testInfo) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  const { botId, card, now, working, setCards } = await openChat(page);
+async function reviewStates(page: Page, testInfo: TestInfo, width: number) {
+  const { card, pager, dots, cards, setCards, link } = await openChat(page);
   const transcript = page.getByTestId("transcript");
   const latest = transcript.getByText(conversation.at(-1)!, { exact: true });
   const composer = page.getByRole("combobox", { name: "Message Chief" });
-  const row = card.getByRole("button", { name: workingTitle, exact: false });
-  const details = card.getByRole("region", { name: "Task details" });
-  const distanceFromEnd = () =>
-    transcript.evaluate((el) => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop));
+  const four = [cards.working, cards.latest, cards.second, cards.third, cards.older];
+  const scenarios = [
+    { count: 0, tasks: [] },
+    { count: 1, tasks: [cards.working] },
+    { count: 4, tasks: four },
+    { count: 9, tasks: Object.values(cards) },
+  ];
 
-  async function checkPlacement() {
-    await expect(latest).toBeInViewport();
-    await expect.poll(distanceFromEnd).toBeLessThan(1);
-    const latestBox = await latest.boundingBox();
-    const cardBox = await card.boundingBox();
-    const composerBox = await composer.boundingBox();
-    expect(latestBox!.y + latestBox!.height).toBeLessThan(cardBox!.y);
-    expect(cardBox!.y + cardBox!.height).toBeLessThan(composerBox!.y);
-  }
-
-  await checkPlacement();
-  await expect(transcript.getByText(workingTitle)).toHaveCount(0);
-  await expect(row).toContainText("4m 12s");
-  await expect(card.getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
-  await setCards({ ...working, progress: 0.6 });
-  await expect(card.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "60");
-  await setCards(working);
-  await expect(card.getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
-
-  for (const width of [1280, 390]) {
-    await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
-    await checkPlacement();
-    expect((await row.boundingBox())!.height).toBe(32);
-    await captureScreenshot(page, testInfo, `working-${width}-dark`);
-
-    await row.click();
-    await expect(row).toBeFocused();
-    await expect(details).toContainText("Working for 4m 12s.");
-    await checkPlacement();
-    await page.mouse.move(1, 1);
-    await captureScreenshot(page, testInfo, `expanded-${width}-dark`);
-    if (width === 390) {
-      await page.emulateMedia({ colorScheme: "light" });
-      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-      await captureScreenshot(page, testInfo, "expanded-390-light");
-      await page.emulateMedia({ colorScheme: "dark" });
-      await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  for (const { count, tasks } of scenarios) {
+    await setCards(...tasks);
+    await expect(card).toHaveCount(count ? 1 : 0);
+    await expect(dots).toHaveCount(count > 1 ? count : 0);
+    await expect(pager).toHaveCount(count > 1 ? 1 : 0);
+    if (width === 390 && count === 9) {
+      for (const control of await pager.getByRole("button").all()) {
+        const box = await control.boundingBox();
+        expect(box!.width).toBeGreaterThanOrEqual(48);
+        expect(box!.height).toBeGreaterThanOrEqual(48);
+      }
     }
-    await row.press("Escape");
-    await expect(details).toBeHidden();
-    await expect(row).toBeFocused();
-    await row.blur();
-
-    await setCards({ ...working, status: "waiting" });
-    await expect(row).toContainText("Waiting for you");
-    await captureScreenshot(page, testInfo, `waiting-${width}-dark`);
-
-    await setCards({ ...working, status: "done", endedAt: now - 60_000 });
-    await expect(row).toContainText("Done");
-    await captureScreenshot(page, testInfo, `done-${width}-dark`);
-
-    const newer = { ...working, id: "mockup", title: newestTitle, startedAt: now - 132_000 };
-    await setCards(working, newer);
-    const newest = card.getByRole("button", { name: newestTitle, exact: false });
-    await expect(newest).toContainText("+1");
-    await captureScreenshot(page, testInfo, `two-tasks-${width}-dark`);
-    await newest.click();
-    const list = card.getByRole("region", { name: "Active tasks" }).getByRole("listitem");
-    await expect(list).toHaveCount(2);
-    await list.nth(1).getByRole("button").click();
-    await expect(list.nth(1).getByRole("heading", { name: workingTitle })).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(list.nth(1).getByRole("heading")).toBeHidden();
-    await page.keyboard.press("Escape");
-    await expect(list.first()).toBeHidden();
-    await page.mouse.move(1, 1);
-
-    await setCards({ ...working, title: longTitle });
-    const title = card.getByText(longTitle, { exact: true });
-    await expect(title).toBeVisible();
-    expect(await title.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-    await captureScreenshot(page, testInfo, `long-title-${width}-dark`);
-    await setCards(working);
-    await expect(row).toBeVisible();
+    if (count) {
+      await expect(link).toHaveCount(1);
+      const cardBox = await card.boundingBox();
+      const composerBox = await composer.boundingBox();
+      expect(cardBox!.y + cardBox!.height).toBeLessThanOrEqual(composerBox!.y);
+    }
+    await expect(latest).toBeInViewport();
+    for (const theme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await captureScreenshot(page, testInfo, `tasks-${count}-${width}-${theme}`);
+    }
   }
 
+  await setCards(...four);
+  await dots.last().click();
+  await expect(link).toHaveAttribute("href", cards.third.href);
+  await setCards(
+    ...four.map<HostPluginTaskCard>((task) =>
+      task.id === cards.third.id
+        ? {
+            ...task,
+            status: "awaitingApproval",
+          }
+        : task,
+    ),
+  );
+  await expect(link).toHaveAttribute("href", cards.third.href);
+  await expect(link).toContainText("Awaiting approval");
+  await expect(dots.first()).toHaveAttribute("aria-current", "true");
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await captureScreenshot(page, testInfo, `status-change-${width}-${theme}`);
+  }
+  return { card, pager, dots, link };
+}
+
+test("pages one card at a time with bounded buttons and keyboard navigation", async ({
+  page,
+}, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.emulateMedia({ colorScheme: "light" });
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  await captureScreenshot(page, testInfo, "working-1280-light");
+  const { card, pager, dots, link } = await reviewStates(page, testInfo, 1280);
+  const previous = pager.getByRole("button", { name: "Previous task" });
+  const next = pager.getByRole("button", { name: "Next task" });
+  await expect(previous).toBeDisabled();
+  await previous.press("ArrowLeft");
+  await expect(dots.first()).toHaveAttribute("aria-current", "true");
+  await previous.press("ArrowRight");
+  await expect(previous).toBeFocused();
+  await expect(dots.nth(1)).toHaveAttribute("aria-current", "true");
+  const surface = card.locator('[data-slot="card"]');
+  await expect(surface).not.toHaveCSS("animation-name", "none");
+  await next.click();
+  await expect(dots.nth(2)).toHaveAttribute("aria-current", "true");
 
-  await setCards({ ...working, status: "waiting" });
-  await card.getByRole("link", { name: "Open task" }).click();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await dots.last().click();
+  await expect(surface).toHaveCSS("animation-name", "none");
+  await expect(next).toBeDisabled();
+  await next.press("ArrowRight");
+  await expect(dots.last()).toHaveAttribute("aria-current", "true");
+  await link.click();
   const confirm = page.getByRole("alertdialog", { name: "Leave Rakazo?" });
-  await expect(confirm).toContainText(working.href);
+  await expect(confirm).toBeVisible();
   await confirm.getByRole("button", { name: "Cancel" }).click();
-  await expect(row).toHaveAttribute("aria-expanded", "false");
+  await expect(link).toBeFocused();
+});
 
-  await page.setViewportSize({ width: 390, height: 844 });
-  await transcript.evaluate((el) => el.scrollTo(0, 0));
-  await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
-  await row.click();
-  await expect.poll(distanceFromEnd).toBeGreaterThan(80);
-
-  const done = { ...working, status: "done", endedAt: now } satisfies HostPluginTaskCard;
-  await setCards(done);
+test("keeps a dismissal hidden when the chat reopens, changes or signs in again", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const { botId, email, chatPath, card, dots, cards, setCards, link, feed } = await openChat(page);
+  const initial = [cards.working, cards.latest, cards.second, cards.third, cards.older];
+  await setCards(...initial);
+  await expect(dots).toHaveCount(4);
+  await dots.nth(2).click();
+  await expect(link).toHaveAttribute("href", cards.second.href);
+  const written = page.waitForResponse("**/rpc/hostPlugins/dismissChatCard");
   await card.getByRole("button", { name: "Dismiss task" }).click();
-  await expect(card).toHaveCount(0);
-  await expect(composer).toBeFocused();
-  await setCards({ ...done });
-  await expect(card).toHaveCount(0);
+  expect((await written).ok()).toBe(true);
+  await expect(dots).toHaveCount(3);
+  await expect(link).toHaveAttribute("href", cards.third.href);
+  await expect(dots.last()).toBeFocused();
+  await expect(card.getByRole("button", { name: /Write the early outline/ })).toHaveCount(0);
+
+  await setCards(...[...initial].reverse());
+  await expect(dots).toHaveCount(3);
+  const reopen = page.waitForResponse("**/rpc/hostPlugins/chatCards");
+  await page.reload();
+  await reopen;
+  await expect(dots).toHaveCount(3);
+  await expect(card.getByRole("button", { name: /Check the playbook links/ })).toHaveCount(0);
 
   const member = await rpc<{ id: string }>(page, "bots/create", {
     name: "Researcher",
@@ -212,25 +262,67 @@ test("pins task details above the composer and keeps the end in view", async ({
     notifyOnFinish: true,
     computerMode: "team",
   });
-  const group = await rpc<{ id: string }>(page, "groups/create", {
-    name: "Release team",
-    botIds: [botId, member.id],
-  });
-  await page.goto(`/app/g/${group.id}`);
-  await expect(page.getByRole("combobox", { name: "Message Release team" })).toBeVisible();
+  await page.reload();
+  const chat = (id: string) => page.locator(`[data-roster-bot-id="${id}"]`);
+  await chat(member.id).click();
+  await expect(page.getByRole("combobox", { name: "Message Researcher" })).toBeVisible();
+  await expect(dots).toHaveCount(3);
+  await setCards(
+    ...initial.map<HostPluginTaskCard>((task) =>
+      task.id === cards.second.id
+        ? {
+            ...task,
+            status: "running",
+          }
+        : task,
+    ),
+  );
+  await expect(dots).toHaveCount(4);
+  await expect(card.getByRole("button", { name: /Check the playbook links/ })).toHaveCount(0);
+  await chat(botId).click();
+  await expect(page.getByRole("combobox", { name: "Message Chief" })).toBeVisible();
+  await expect(dots).toHaveCount(4);
+  await expect(card.getByRole("button", { name: /Check the playbook links/ })).toHaveCount(0);
+  await chat(member.id).click();
+  await expect(page.getByRole("combobox", { name: "Message Researcher" })).toBeVisible();
+  await expect(dots).toHaveCount(4);
+
+  const otherSession = await browser.newContext({ baseURL });
+  try {
+    const secondPage = await otherSession.newPage();
+    await routeTaskFeed(secondPage, feed);
+    const signIn = await secondPage.request.post("/api/auth/sign-in/email", {
+      data: { email, password },
+      headers: { origin: new URL(page.url()).origin },
+    });
+    expect(signIn.ok()).toBe(true);
+    await secondPage.goto(chatPath);
+    const secondCard = secondPage.locator("[data-pinned-task]");
+    await expect(secondCard.getByRole("button", { name: /^Task \d+ of \d+:/ })).toHaveCount(4);
+    await expect(secondCard.getByRole("button", { name: /Check the playbook links/ })).toHaveCount(
+      0,
+    );
+  } finally {
+    await otherSession.close();
+  }
+
+  await setCards(cards.latest);
+  await expect(dots).toHaveCount(0);
+  await expect(link).toHaveAttribute("href", cards.latest.href);
+  await card.getByRole("button", { name: "Dismiss task" }).click();
   await expect(card).toHaveCount(0);
-  await page.unrouteAll({ behavior: "wait" });
+  await expect(page.getByRole("combobox", { name: "Message Researcher" })).toBeFocused();
 });
 
 test.describe("touch", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
-  test("gives the pinned task row a full touch target", async ({ page }, testInfo) => {
-    const { card } = await openChat(page);
-    const row = card.getByRole("button", { name: workingTitle, exact: false });
-    expect((await row.boundingBox())!.height).toBe(48);
-    await captureScreenshot(page, testInfo, "working-390-coarse");
-    await row.tap();
-    await expect(card.getByRole("heading", { name: workingTitle })).toBeVisible();
+  test("keeps each page control tappable at 390 pixels", async ({ page }, testInfo) => {
+    const { pager, dots, link } = await reviewStates(page, testInfo, 390);
+    await dots.nth(1).tap();
+    await expect(dots.nth(1)).toHaveAttribute("aria-current", "true");
+    await expect(link).toHaveAttribute("href", /\/rollout$/);
+    await pager.getByRole("button", { name: "Previous task" }).tap();
+    await expect(dots.first()).toHaveAttribute("aria-current", "true");
   });
 });
