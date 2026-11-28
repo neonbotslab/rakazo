@@ -251,7 +251,21 @@ function openExternalLink(url: string) {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
-function ExternalLinkAlert({ url, onDismiss }: { url: string; onDismiss: () => void }) {
+type ExternalLinkPromptCopy = {
+  title: string;
+  description: string;
+  open: string;
+};
+
+function ExternalLinkAlert({
+  url,
+  onDismiss,
+  promptCopy,
+}: {
+  url: string;
+  onDismiss: () => void;
+  promptCopy?: ExternalLinkPromptCopy;
+}) {
   const copy = useMarkdownLinkCopy();
   const { trust } = useMarkdownLinkTrust();
   const site = trust ? markdownLinkSite(url) : undefined;
@@ -264,8 +278,11 @@ function ExternalLinkAlert({ url, onDismiss }: { url: string; onDismiss: () => v
     >
       <AlertDialogContent className="sm:max-w-md">
         <AlertDialogHeader className="place-items-start text-left">
-          <AlertDialogTitle>{copy.title}</AlertDialogTitle>
+          <AlertDialogTitle>{promptCopy?.title ?? copy.title}</AlertDialogTitle>
           <AlertDialogDescription className="break-all text-left text-foreground">
+            {promptCopy ? (
+              <span className="mb-1 block break-normal">{promptCopy.description}</span>
+            ) : null}
             <ExternalLinkUrl url={url} />
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -290,7 +307,7 @@ function ExternalLinkAlert({ url, onDismiss }: { url: string; onDismiss: () => v
               onDismiss();
             }}
           >
-            {copy.open}
+            {promptCopy?.open ?? copy.open}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -298,18 +315,23 @@ function ExternalLinkAlert({ url, onDismiss }: { url: string; onDismiss: () => v
   );
 }
 
-function useExternalLinkConfirm() {
+function useExternalLinkConfirm(promptCopy?: ExternalLinkPromptCopy) {
   const [url, setUrl] = useState<string | null>(null);
   const request = useCallback((destination: string) => {
     setUrl(destination);
   }, []);
-  const dialog = url ? <ExternalLinkAlert url={url} onDismiss={() => setUrl(null)} /> : null;
+  const dialog = url ? (
+    <ExternalLinkAlert url={url} onDismiss={() => setUrl(null)} promptCopy={promptCopy} />
+  ) : null;
   return { request, dialog };
 }
 
 /** Opens a link the way a chat link opens: through the prompt unless it is in-app or trusted. */
-export function useExternalLinkOpener(): { open: (url: string) => void; dialog: ReactNode } {
-  const { request, dialog } = useExternalLinkConfirm();
+export function useExternalLinkOpener(promptCopy?: ExternalLinkPromptCopy): {
+  open: (url: string) => void;
+  dialog: ReactNode;
+} {
+  const { request, dialog } = useExternalLinkConfirm(promptCopy);
   const { sites } = useMarkdownLinkTrust();
   const open = useCallback(
     (url: string) => {

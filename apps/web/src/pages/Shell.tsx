@@ -763,6 +763,7 @@ function SpaceShell() {
         composer={
           <ChatComposerArea
             composer={composer}
+            focusComposer={focusComposer}
             inGroup={inGroup}
             groupId={groupId}
             active={active}
@@ -984,7 +985,6 @@ function SpaceShell() {
       ) : null}
     </BotsSidebarLayout>
   );
-
   // Render nothing until the first bot list lands so the chat chrome does not flash a bot-less state.
   return (
     <SpaceRpcProvider spaceId={shellSpaceId}>

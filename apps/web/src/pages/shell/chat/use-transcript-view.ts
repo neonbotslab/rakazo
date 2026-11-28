@@ -10,7 +10,6 @@ import {
 } from "@rakazo/core";
 import { useCallback, useMemo } from "react";
 import type { ArtifactTarget } from "../../../lib/pages/artifact-open";
-import { useHostPluginChatCards } from "../../../lib/plugin-host/chat-cards";
 import { resolveTranscriptMemberName as groupTranscriptMemberName } from "./transcript-member-name";
 
 /** What the open chat's transcript shows: its snapshot, the runs working in it, and who is who. */
@@ -58,7 +57,6 @@ export function useTranscriptView({
     () => (inGroup ? { groupId: groupId ?? "" } : { botId: active?.id ?? "" }),
     [active?.id, groupId, inGroup],
   );
-  const taskCards = useHostPluginChatCards(meId, inGroup ? undefined : active);
   const transcriptMembers = activeSnapshot?.members ?? activeGroup?.members;
   const resolveBot = useCallback(
     (botId: string) => {
@@ -89,7 +87,6 @@ export function useTranscriptView({
     transcriptProps: {
       transcript,
       artifactTarget,
-      taskCards,
       liveReasoning: activeSnapshot?.liveReasoning,
       liveTrace: activeSnapshot?.liveTrace,
       olderCursor: activeSnapshot?.olderCursor ?? null,
