@@ -101,6 +101,15 @@ it.each([
   expect(row(newest).contains(action ?? null)).toBe(false);
 });
 
+it("shows provider-neutral details for a lost task", () => {
+  const lost = { ...newest, status: "lost" } satisfies HostPluginTaskCard;
+  render(lost);
+  click(row(lost));
+  expect(container.querySelector('[aria-label="Task details"] p')?.textContent).toBe(
+    "Lost track of this task.",
+  );
+});
+
 it("retains an ended task until dismissal and keeps it dismissed when cards refresh", () => {
   render(newest);
   const done = { ...newest, status: "done", endedAt: 72_000 } satisfies HostPluginTaskCard;

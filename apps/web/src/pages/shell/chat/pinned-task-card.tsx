@@ -109,7 +109,7 @@ function TaskEntry({
     awaitingApproval: t`Needs your approval to continue.`,
     done: duration === null ? label : t`Finished in ${duration}.`,
     failed: duration === null ? label : t`Stopped with an error after ${duration}.`,
-    lost: t`Warden lost track of this task.`,
+    lost: t`Lost track of this task.`,
   }[task.status];
   const pinned = onDismiss !== undefined;
   const progress = pinned && (task.status === "starting" || task.status === "running");
