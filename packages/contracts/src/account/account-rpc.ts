@@ -12,6 +12,7 @@ import { AuditEventListInputSchema, AuditEventPageSchema } from "./audit-events.
 import {
   HostPluginIdSchema,
   HostPluginPreferenceSchema,
+  HostPluginTaskCardSchema,
   HostPluginTaskCardsSchema,
 } from "./host-plugins.js";
 import { AppBootstrapSchema, MeSchema, SignupSurveySchema } from "./me.js";
@@ -59,6 +60,9 @@ export const accountRpc = {
   hostPlugins: {
     list: oc.output(z.array(HostPluginPreferenceSchema)),
     chatCards: oc.input(botId).output(HostPluginTaskCardsSchema),
+    dismissChatCard: oc
+      .input(botId.extend({ taskId: HostPluginTaskCardSchema.shape.id }))
+      .output(z.object({ ok: z.literal(true) })),
     setEnabled: oc
       .input(z.object({ id: HostPluginIdSchema, enabled: z.boolean() }))
       .output(HostPluginPreferenceSchema),

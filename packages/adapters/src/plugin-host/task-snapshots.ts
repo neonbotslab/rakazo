@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { HostPluginId, HostPluginTaskCard } from "@rakazo/contracts";
 import { HostPluginTaskCardsSchema } from "@rakazo/contracts";
+import { ClientError, isFinishedHostPluginTask, pickTaskCards } from "@rakazo/core";
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   accountPreferencesChangesScope,
@@ -22,12 +23,11 @@ type Scope = { spaceId: string; userId: string; botId: string };
 export interface HostPluginTaskCards {
   readonly pluginId: HostPluginId;
   read(scope: Scope): Promise<HostPluginTaskCard[]>;
+  dismiss(scope: Scope, taskId: string): Promise<void>;
   reconcile(): Promise<void>;
 }
 
 const REFRESH_MS = 30_000;
-const ENDED_RETENTION_MS = 24 * 60 * 60_000;
-const MAX_SNAPSHOT_CARDS = 200;
 
 type Snapshot = { id: string; bindingKey: string; cards: unknown; checkedAt: Date };
 
@@ -50,36 +50,15 @@ function savedCards(row: Snapshot | null, binding: TaskFeedBinding) {
   }
 }
 
-function isEnded({ status }: HostPluginTaskCard) {
-  return status === "done" || status === "failed" || status === "lost";
-}
-
-function recentCards(cards: readonly HostPluginTaskCard[], at: number, includeActive = true) {
-  const cutoff = at - ENDED_RETENTION_MS;
-  return cards.filter((card) =>
-    isEnded(card) ? (card.endedAt ?? card.startedAt) >= cutoff : includeActive,
-  );
-}
-
 function scopedCards(
   tasks: Extract<TaskFeedResult, { kind: "ready" }>["tasks"],
   requester: string,
-  at: number,
 ) {
-  const cards = recentCards(
-    tasks.filter(({ requestedBy }) => requestedBy === requester).map(({ card }) => card),
-    at,
-  );
   const unique = new Map<string, HostPluginTaskCard>();
-  for (const card of cards) if (!unique.has(card.id)) unique.set(card.id, card);
-  return [...unique.values()]
-    .sort(
-      (a, b) =>
-        Number(isEnded(a)) - Number(isEnded(b)) ||
-        b.startedAt - a.startedAt ||
-        a.id.localeCompare(b.id),
-    )
-    .slice(0, MAX_SNAPSHOT_CARDS);
+  for (const { requestedBy, card } of tasks) {
+    if (requestedBy === requester && !unique.has(card.id)) unique.set(card.id, card);
+  }
+  return [...unique.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
 export function createHostPluginTaskCards({
@@ -96,6 +75,14 @@ export function createHostPluginTaskCards({
   const { pluginId } = feed;
   const key = (scope: Scope) => ({ pluginId_spaceId_userId_botId: { pluginId, ...scope } });
   const readRow = (scope: Scope) => prisma.hostPluginTaskSnapshot.findUnique({ where: key(scope) });
+  const preferenceKey = (userId: string) => ({ userId_pluginId: { userId, pluginId } });
+  const readDismissals = (userId: string) =>
+    prisma.userHostPlugin.findUnique({
+      where: preferenceKey(userId),
+      select: { enabled: true, dismissedTaskIds: true },
+    });
+  const notify = (userId: string) =>
+    events.publishSpaceChange?.(accountPreferencesChangesScope(userId), "pluginCards");
   const allowed = async (
     scope: Scope,
     db: Pick<PrismaClient, "bot" | "userHostPlugin"> = prisma,
@@ -112,7 +99,7 @@ export function createHostPluginTaskCards({
         select: { id: true },
       }),
       db.userHostPlugin.findUnique({
-        where: { userId_pluginId: { userId: scope.userId, pluginId } },
+        where: preferenceKey(scope.userId),
         select: { enabled: true },
       }),
     ]);
@@ -141,9 +128,9 @@ export function createHostPluginTaskCards({
         const at = now();
         const next =
           result.kind === "ready"
-            ? scopedCards(result.tasks, binding.requestedBy, at)
+            ? scopedCards(result.tasks, binding.requestedBy)
             : result.kind === "offline"
-              ? recentCards(cards ?? [], at, false)
+              ? (cards ?? []).filter(isFinishedHostPluginTask)
               : [];
         const data = { bindingKey: binding.key, cards: next, checkedAt: new Date(at) };
         await loadSpaceContentKeys(prisma, scope.spaceId);
@@ -157,12 +144,10 @@ export function createHostPluginTaskCards({
         });
         if (!committed) return [];
         // A read that saw a stale active snapshot while this lease was held omitted those cards.
-        const restoredView = previous && (!cards || next.some((card) => !isEnded(card)));
+        const restoredView =
+          previous && (!cards || next.some((card) => !isFinishedHostPluginTask(card)));
         if (restoredView || !isDeepStrictEqual(cards ?? [], next)) {
-          await events.publishSpaceChange?.(
-            accountPreferencesChangesScope(scope.userId),
-            "pluginCards",
-          );
+          await notify(scope.userId);
         }
         return next;
       });
@@ -172,7 +157,8 @@ export function createHostPluginTaskCards({
       const row = await readRow(scope);
       const at = now();
       const fresh = row !== null && at - row.checkedAt.getTime() < REFRESH_MS;
-      return recentCards(savedCards(row, binding) ?? [], at, fresh);
+      const cards = savedCards(row, binding) ?? [];
+      return fresh ? cards : cards.filter(isFinishedHostPluginTask);
     }
   }
 
@@ -185,9 +171,42 @@ export function createHostPluginTaskCards({
         const row = await readRow(scope);
         const cards = savedCards(row, binding);
         const at = now();
-        return row && cards && at - row.checkedAt.getTime() < REFRESH_MS
-          ? recentCards(cards, at)
-          : refresh(scope, binding, list);
+        const latest =
+          row && cards && at - row.checkedAt.getTime() < REFRESH_MS
+            ? cards
+            : await refresh(scope, binding, list);
+        const preference = await readDismissals(scope.userId);
+        return preference?.enabled
+          ? pickTaskCards(latest, new Set(preference.dismissedTaskIds))
+          : [];
+      }),
+    dismiss: (scope, taskId) =>
+      runAsTenant(scope, async () => {
+        const missing = () => new ClientError("NOT_FOUND", "Task card not found");
+        const binding = feed.bindingFor(scope.botId);
+        if (!binding || !(await allowed(scope))) throw missing();
+        const preference = await readDismissals(scope.userId);
+        if (!preference?.enabled) throw missing();
+        if (!preference.dismissedTaskIds.includes(taskId)) {
+          const cards = savedCards(await readRow(scope), binding);
+          if (!cards?.some(({ id }) => id === taskId)) throw missing();
+          const updated = await prisma.userHostPlugin.updateMany({
+            where: {
+              userId: scope.userId,
+              pluginId,
+              enabled: true,
+              NOT: { dismissedTaskIds: { has: taskId } },
+            },
+            data: { dismissedTaskIds: { push: taskId } },
+          });
+          if (
+            updated.count === 0 &&
+            !(await readDismissals(scope.userId))?.dismissedTaskIds.includes(taskId)
+          ) {
+            throw missing();
+          }
+        }
+        await notify(scope.userId);
       }),
     async reconcile() {
       const due = await runAsSystem("find due plugin task snapshots", () =>

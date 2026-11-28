@@ -3025,10 +3025,11 @@ model OwnerRulesVersion {
 }
 
 model UserHostPlugin {
-  userId   String
-  user     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  pluginId String
-  enabled  Boolean
+  userId           String
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pluginId         String
+  enabled          Boolean
+  dismissedTaskIds String[] @default([])
 
   @@id([userId, pluginId])
   @@map("user_host_plugins")

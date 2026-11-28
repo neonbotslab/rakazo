@@ -24,22 +24,23 @@ function fixture(enabled = true) {
     where.spaceId === owner.spaceId && where.id === bot.id ? bot : null,
   );
   const read = vi.fn(async () => [card]);
+  const dismiss = vi.fn(async () => undefined);
   const readSettings = vi.fn(async () => (enabled ? [{ pluginId: "test/task-cards" }] : []));
   const handler = appHandler({
     prisma: { bot: { findFirst }, userHostPlugin: { findMany: readSettings } },
-    hostPluginTaskCards: { pluginId: "test/task-cards", read },
+    hostPluginTaskCards: { pluginId: "test/task-cards", read, dismiss },
   } as unknown as RouterDeps);
-  const request = (actor: Actor) =>
+  const request = (actor: Actor, taskId?: string) =>
     handle(
       handler,
-      new Request("http://127.0.0.1/rpc/hostPlugins/chatCards", {
+      new Request(`http://127.0.0.1/rpc/hostPlugins/${taskId ? "dismissChatCard" : "chatCards"}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ json: { botId: bot.id } }),
+        body: JSON.stringify({ json: { botId: bot.id, taskId } }),
       }),
       { prefix: "/rpc", context: { actor } },
     );
-  return { request, read, readSettings };
+  return { request, read, readSettings, dismiss };
 }
 
 describe("hostPlugins.chatCards", () => {
@@ -82,5 +83,27 @@ describe("hostPlugins.chatCards", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ json: [] });
     expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe("hostPlugins.dismissChatCard", () => {
+  it("dismisses for the authenticated owner and their authorized bot", async () => {
+    const { request, dismiss } = fixture();
+
+    const response = await request(owner, card.id);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ json: { ok: true } });
+    expect(dismiss).toHaveBeenCalledExactlyOnceWith(
+      { spaceId: owner.spaceId, userId: owner.userId, botId: "bot-1" },
+      card.id,
+    );
+  });
+
+  it("conceals the task card from another member of the same Space", async () => {
+    const { request, dismiss } = fixture();
+    const response = await request({ ...owner, userId: "peer" }, card.id);
+
+    expect(response.status).toBe(404);
+    expect(dismiss).not.toHaveBeenCalled();
   });
 });

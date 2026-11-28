@@ -131,7 +131,7 @@ export interface RouterDeps {
   remoteConnectors?: RemoteConnectorDependencies;
   pluginRepoFetcher?: PluginRepoFetcher;
   pluginMarketplaceRead?: PluginTextReader;
-  hostPluginTaskCards?: Pick<HostPluginTaskCards, "pluginId" | "read">;
+  hostPluginTaskCards?: Pick<HostPluginTaskCards, "pluginId" | "read" | "dismiss">;
   artifacts: ArtifactStore;
   dataDir: string;
   messagingInstallations?: MessagingInstallations;

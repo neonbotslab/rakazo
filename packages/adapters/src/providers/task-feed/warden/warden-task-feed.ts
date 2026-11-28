@@ -18,6 +18,7 @@ const wireTask = z.object({
   requested_by: z.union([z.string(), z.object({ id: z.string() })]),
   state: z.string(),
   attention: z.unknown().optional(),
+  turn: z.unknown().optional(),
   turn_done: z.unknown().optional(),
   exit_code: z.unknown().optional(),
   title: z.unknown().optional(),
@@ -29,7 +30,7 @@ const wireTask = z.object({
   started_at: z.unknown().optional(),
   created_at: z.unknown().optional(),
   ended_at: z.unknown().optional(),
-  last_activity: z.unknown().optional(),
+  last_turn_end: z.unknown().optional(),
 });
 
 function timestamp(value: unknown): number | undefined {
@@ -48,14 +49,19 @@ function timestamp(value: unknown): number | undefined {
 }
 
 function taskStatus(data: z.infer<typeof wireTask>): HostPluginTaskCard["status"] | undefined {
+  const awaitingInput = data.attention || data.turn === "awaiting_input";
   switch (data.state) {
     case "awaiting_approval":
       return "awaitingApproval";
     case "starting":
-      return data.attention ? "waiting" : "starting";
+    case "queued":
+    case "staged":
+      return awaitingInput ? "waiting" : "starting";
     case "running":
-      return data.attention ? "waiting" : data.turn_done === true ? "done" : "running";
+      if (awaitingInput) return "waiting";
+      return data.turn_done === true || data.turn === "done" ? "done" : "running";
     case "waiting":
+    case "awaiting_input":
       return "waiting";
     case "exited":
       return data.exit_code ? "failed" : "done";
@@ -92,7 +98,7 @@ function toTask(input: unknown, baseUrl: string) {
   if (!status || startedAt === undefined) return;
   const terminal = status === "done" || status === "failed" || status === "lost";
   const endedAt = terminal
-    ? (timestamp(data.ended_at) ?? timestamp(data.last_activity))
+    ? (timestamp(data.ended_at) ?? timestamp(data.last_turn_end))
     : undefined;
   const requestedBy =
     typeof data.requested_by === "string" ? data.requested_by : data.requested_by.id;

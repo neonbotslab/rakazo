@@ -45,5 +45,5 @@ export const HostPluginTaskCardSchema = z.object({
   href: z.url({ protocol: /^https?$/ }).max(2_048),
 });
 
-export const HostPluginTaskCardsSchema = z.array(HostPluginTaskCardSchema).max(200);
+export const HostPluginTaskCardsSchema = z.array(HostPluginTaskCardSchema);
 export type HostPluginTaskCard = z.infer<typeof HostPluginTaskCardSchema>;

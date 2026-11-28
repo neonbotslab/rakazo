@@ -607,6 +607,7 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["hostPlugins/list"],
       ["hostPlugins/setEnabled", { id: "test/sample", enabled: true }],
       ["hostPlugins/chatCards", { botId: "bot-1" }],
+      ["hostPlugins/dismissChatCard", { botId: "bot-1", taskId: "task-1" }],
       ["ownerRules/list", {}],
       ["ownerRules/save", { text: "Rules" }],
       ["ownerRules/restore", { versionId: 1 }],

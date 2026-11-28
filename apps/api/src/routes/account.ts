@@ -101,6 +101,17 @@ export function accountRoutes(ctx: RouterContext) {
   const hostPlugins = createHostPluginSettings(deps.prisma);
   const preferencesChanged = (userId: string) =>
     deps.events.publishSpaceChange?.(accountPreferencesChangesScope(userId), "preferences");
+  const chatCardTarget = async (actor: Actor, input: { botId: string }) => {
+    const target = await resolveThreadTarget(deps.prisma, actor, input);
+    const source = deps.hostPluginTaskCards;
+    if (!source || target.kind !== "bot" || target.bot.userId !== actor.userId) return;
+    const enabled = await enabledHostPluginIds(deps.prisma, actor.userId);
+    if (!enabled.has(source.pluginId)) return;
+    return {
+      source,
+      scope: { spaceId: actor.spaceId, userId: actor.userId, botId: target.botId },
+    };
+  };
   const sessionOwnerRules = authed.use(({ context, next }) => {
     if (!context.sessionId) throw new ORPCError("UNAUTHORIZED");
     return next();
@@ -146,13 +157,14 @@ export function accountRoutes(ctx: RouterContext) {
         hostPlugins.list(context.actor.userId),
       ),
       chatCards: authed.hostPlugins.chatCards.handler(async ({ context, input }) => {
-        const { actor } = context;
-        const target = await resolveThreadTarget(deps.prisma, actor, input);
-        const source = deps.hostPluginTaskCards;
-        if (!source || target.kind !== "bot" || target.bot.userId !== actor.userId) return [];
-        const enabled = await enabledHostPluginIds(deps.prisma, actor.userId);
-        if (!enabled.has(source.pluginId)) return [];
-        return source.read({ spaceId: actor.spaceId, userId: actor.userId, botId: target.botId });
+        const target = await chatCardTarget(context.actor, input);
+        return target ? target.source.read(target.scope) : [];
+      }),
+      dismissChatCard: authed.hostPlugins.dismissChatCard.handler(async ({ context, input }) => {
+        const target = await chatCardTarget(context.actor, input);
+        if (!target) throw new ClientError("NOT_FOUND", "Task card not found");
+        await target.source.dismiss(target.scope, input.taskId);
+        return { ok: true };
       }),
       setEnabled: authed.hostPlugins.setEnabled.handler(async ({ context, input }) => {
         const { userId } = context.actor;

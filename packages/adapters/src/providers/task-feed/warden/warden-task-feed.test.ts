@@ -19,7 +19,7 @@ describe("task feed HTTP adapter", () => {
             turn_done: true,
             title: "Example task",
             started_at: 1_800_000_000,
-            last_activity: "2027-01-16T06:40:30Z",
+            last_turn_end: "2027-01-16T06:40:30Z",
             box: "fixture-box",
             model: "fixture-model",
             progress: 0.5,
@@ -65,6 +65,51 @@ describe("task feed HTTP adapter", () => {
     const feed = createWardenTaskFeed(config, request)!;
     await expect(feed.list()).resolves.toEqual({ kind: "forbidden" });
     await expect(feed.list()).resolves.toEqual({ kind: "offline" });
+  });
+
+  it("includes staged work and shows awaiting input ahead of a completed turn", async () => {
+    const tasks = [
+      { state: "starting" },
+      { state: "queued" },
+      { state: "staged" },
+      { state: "awaiting_input" },
+      { state: "awaiting_approval" },
+      { state: "running", turn: "awaiting_input", turn_done: true },
+    ].map((task, id) => ({ ...task, id, requested_by: "owner-a", created_at: 1_800_000_000 }));
+    const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ tasks }));
+    const feed = createWardenTaskFeed(config, request)!;
+
+    const result = await feed.list();
+    expect(result.kind === "ready" && result.tasks.map(({ card }) => card.status)).toEqual([
+      "starting",
+      "starting",
+      "starting",
+      "waiting",
+      "awaitingApproval",
+      "waiting",
+    ]);
+  });
+
+  it("uses the finished turn time even when the task was read later", async () => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({
+        tasks: [
+          {
+            id: "completed-turn",
+            requested_by: "owner-a",
+            state: "running",
+            turn_done: true,
+            created_at: 1_800_000_000,
+            last_turn_end: 1_800_000_010,
+            last_activity: 1_800_000_020,
+          },
+        ],
+      }),
+    );
+    const feed = createWardenTaskFeed(config, request)!;
+
+    const result = await feed.list();
+    expect(result.kind === "ready" && result.tasks[0]?.card.endedAt).toBe(1_800_000_010_000);
   });
 
   it("refuses an unauthenticated URL scheme or an ambiguous requester mapping", () => {
