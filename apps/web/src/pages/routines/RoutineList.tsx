@@ -47,14 +47,10 @@ function routineTriggerIcon(routine: Routine): LucideIcon {
   return Clock;
 }
 
-/** How many routines a preview shows before it leaves the rest to the whole list. */
-export const ROUTINE_PREVIEW_COUNT = 3;
-
-/** On routines first, soonest next run first; the rest keep their order. */
 function upcomingRoutines(routines: Routine[]): Routine[] {
   const next = (routine: Routine) =>
     routine.active && routine.nextRunAt ? Date.parse(routine.nextRunAt) : Number.POSITIVE_INFINITY;
-  return [...routines].sort((a, b) => next(a) - next(b));
+  return [...routines].sort((a, b) => Number(b.active) - Number(a.active) || next(a) - next(b));
 }
 
 /** A one-shot that already ran cannot run again, so it has no switch to turn back on. */
@@ -77,7 +73,7 @@ export function RoutineList({
   onToggle,
   preview = false,
 }: {
-  /** The first few routines only, for a panel that links to the whole list. */
+  /** Compact layout for the bot settings panel. */
   preview?: boolean;
   routines: Routine[];
   /** False while a bot's routines are still loading for the first time. */
@@ -91,36 +87,17 @@ export function RoutineList({
 }) {
   // An empty list is only "no routines" once the bot's routines have loaded. Until then, or
   // when that read fails, the plain list still offers Create routine.
-  if (preview) {
-    if (routines.length === 0) {
-      // Offered even when the list could not load, so a routine can still be made.
-      return (
-        <button
-          type="button"
-          data-testid="routine-create-button"
-          onClick={onCreate}
-          className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl bg-muted/50 px-4 text-start text-body text-foreground hover:bg-muted"
-        >
-          <Trans>New routine</Trans>
-          <Plus size={16} strokeWidth={1.6} aria-hidden className="text-muted-foreground" />
-        </button>
-      );
-    }
+  if (preview && routines.length === 0) {
     return (
-      <div>
-        {upcomingRoutines(routines)
-          .slice(0, ROUTINE_PREVIEW_COUNT)
-          .map((routine) => (
-            <RoutineListRow
-              key={routine.id}
-              routine={routine}
-              running={runningRoutineId === routine.id}
-              onOpen={() => onEdit(routine)}
-              onStop={onStop}
-              onToggle={(active) => onToggle(routine, active)}
-            />
-          ))}
-      </div>
+      <button
+        type="button"
+        data-testid="routine-create-button"
+        onClick={onCreate}
+        className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl bg-muted/50 px-4 text-start text-body text-foreground hover:bg-muted"
+      >
+        <Trans>New routine</Trans>
+        <Plus size={16} strokeWidth={1.6} aria-hidden className="text-muted-foreground" />
+      </button>
     );
   }
   if (routines.length === 0 && loaded) {
@@ -143,7 +120,7 @@ export function RoutineList({
   }
   return (
     <div>
-      {routines.map((routine) => (
+      {upcomingRoutines(routines).map((routine) => (
         <RoutineListRow
           key={routine.id}
           routine={routine}
@@ -153,17 +130,19 @@ export function RoutineList({
           onToggle={(active) => onToggle(routine, active)}
         />
       ))}
-      <button
-        type="button"
-        data-testid="routine-create-button"
-        onClick={onCreate}
-        className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-start text-body-lg text-muted-foreground hover:bg-accent hover:text-foreground"
-      >
-        <span className="grid h-5 w-5 place-items-center">
-          <Plus size={16} strokeWidth={1.6} aria-hidden />
-        </span>
-        <Trans>Create routine</Trans>
-      </button>
+      {preview ? null : (
+        <button
+          type="button"
+          data-testid="routine-create-button"
+          onClick={onCreate}
+          className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-start text-body-lg text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <span className="grid h-5 w-5 place-items-center">
+            <Plus size={16} strokeWidth={1.6} aria-hidden />
+          </span>
+          <Trans>Create routine</Trans>
+        </button>
+      )}
     </div>
   );
 }

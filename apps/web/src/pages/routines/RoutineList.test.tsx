@@ -80,10 +80,9 @@ it("turns a routine off from its row's switch", async () => {
   expect(onEdit).not.toHaveBeenCalled();
 });
 
-it("previews only the first three routines", async () => {
+it("shows every routine in the bot panel", async () => {
   await render({ routines: [1, 2, 3, 4].map(routine), preview: true });
-  expect([...container.querySelectorAll('[role="switch"]')]).toHaveLength(3);
-  expect(container.textContent).not.toContain("Routine 4");
+  expect(container.querySelectorAll('[role="switch"]')).toHaveLength(4);
 });
 
 it("previews a New routine row once a bot has none", async () => {
@@ -111,7 +110,23 @@ it("previews the soonest scheduled routines first", async () => {
     [...container.querySelectorAll('[role="switch"]')].map((node) =>
       node.getAttribute("aria-label"),
     ),
-  ).toEqual(["Turn Routine 4 on or off", "Turn Routine 3 on or off", "Turn Routine 1 on or off"]);
+  ).toEqual([
+    "Turn Routine 4 on or off",
+    "Turn Routine 3 on or off",
+    "Turn Routine 1 on or off",
+    "Turn Routine 2 on or off",
+  ]);
+});
+
+it("shows active webhook routines ahead of paused routines", async () => {
+  const paused = { ...routine(1), active: false };
+  const webhook = { ...routine(2), crons: [], webhookEnabled: true };
+  await render({ routines: [paused, webhook], preview: true });
+  expect(
+    [...container.querySelectorAll('[role="switch"]')].map((node) =>
+      node.getAttribute("aria-label"),
+    ),
+  ).toEqual(["Turn Routine 2 on or off", "Turn Routine 1 on or off"]);
 });
 
 it("offers no switch to restart a one-shot that already ran", async () => {
