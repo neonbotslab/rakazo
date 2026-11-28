@@ -136,7 +136,7 @@ async function openChat(page: Page) {
 }
 
 async function reviewStates(page: Page, testInfo: TestInfo, width: number) {
-  const { card, pager, dots, cards, setCards, link } = await openChat(page);
+  const { card, pager, dots, cards, setCards, link, previous, next } = await openChat(page);
   const transcript = page.getByTestId("transcript");
   const latest = transcript.getByText(conversation.at(-1)!, { exact: true });
   const composer = page.getByRole("combobox", { name: "Message Chief" });
@@ -151,9 +151,13 @@ async function reviewStates(page: Page, testInfo: TestInfo, width: number) {
   for (const { count, tasks } of scenarios) {
     await setCards(...tasks);
     await expect(card).toHaveCount(count ? 1 : 0);
-    await expect(dots).toHaveCount(count > 1 ? count : 0);
+    await expect(dots).toHaveCount(count > 1 && count <= 7 ? count : 0);
     await expect(pager).toHaveCount(count > 1 ? 1 : 0);
-    if (width === 390 && count === 9) {
+    if (count === 9) {
+      await expect(pager.getByText("3 of 9", { exact: true })).toBeVisible();
+      await expect(pager.getByRole("button")).toHaveCount(2);
+    }
+    if (width === 390 && count > 1) {
       for (const control of await pager.getByRole("button").all()) {
         const box = await control.boundingBox();
         expect(box!.width).toBeGreaterThanOrEqual(48);
@@ -172,6 +176,26 @@ async function reviewStates(page: Page, testInfo: TestInfo, width: number) {
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       await captureScreenshot(page, testInfo, `tasks-${count}-${width}-${theme}`);
     }
+  }
+
+  const fourthPage = pager.getByText("4 of 9", { exact: true });
+  if (width === 390) await next.tap();
+  else await next.press("ArrowRight");
+  await expect(fourthPage).toBeVisible();
+  if (width === 390) await previous.tap();
+  else await next.press("ArrowLeft");
+  await expect(pager.getByText("3 of 9", { exact: true })).toBeVisible();
+  await expect(link).toHaveAttribute("href", cards.working.href);
+
+  if (width === 1280) {
+    const eight = Object.values(cards).filter(({ id }) => id !== cards.staged.id);
+    await setCards(...eight);
+    await expect(pager.getByText("3 of 8", { exact: true })).toBeVisible();
+    await expect(dots).toHaveCount(0);
+    await setCards(...eight.filter(({ id }) => id !== cards.queue.id));
+    await expect(dots).toHaveCount(7);
+    await expect(dots.nth(2)).toHaveAttribute("aria-current", "true");
+    await expect(link).toHaveAttribute("href", cards.working.href);
   }
 
   await setCards(...four);

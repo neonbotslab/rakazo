@@ -137,30 +137,36 @@ export function PinnedTaskCard({
           >
             <ChevronLeft aria-hidden="true" className="rtl:rotate-180" />
           </Button>
-          <div className="flex min-w-0 flex-wrap justify-center">
-            {tasks.map((item, itemIndex) => {
-              const page = itemIndex + 1;
-              const selected = itemIndex === index;
-              return (
-                <Button
-                  key={item.id}
-                  variant="ghost"
-                  size={size}
-                  aria-current={selected ? "true" : undefined}
-                  aria-label={t`Task ${page} of ${count}: ${item.title}`}
-                  onClick={() => select(itemIndex)}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "size-2 rounded-full",
-                      selected ? "bg-foreground" : "ring-1 ring-muted-foreground ring-inset",
-                    )}
-                  />
-                </Button>
-              );
-            })}
-          </div>
+          {count <= 7 ? (
+            <div className="flex min-w-0 flex-wrap justify-center">
+              {tasks.map((item, itemIndex) => {
+                const page = itemIndex + 1;
+                const selected = itemIndex === index;
+                return (
+                  <Button
+                    key={item.id}
+                    variant="ghost"
+                    size={size}
+                    aria-current={selected ? "true" : undefined}
+                    aria-label={t`Task ${page} of ${count}: ${item.title}`}
+                    onClick={() => select(itemIndex)}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "size-2 rounded-full",
+                        selected ? "bg-foreground" : "ring-1 ring-muted-foreground ring-inset",
+                      )}
+                    />
+                  </Button>
+                );
+              })}
+            </div>
+          ) : (
+            <span aria-hidden="true" className="px-2 text-label text-muted-foreground tabular-nums">
+              {t`${index + 1} of ${count}`}
+            </span>
+          )}
           <Button
             variant="ghost"
             size={size}
