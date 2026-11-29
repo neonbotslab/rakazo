@@ -189,7 +189,9 @@ export function createHostPluginTaskCards({
         if (!preference?.enabled) throw missing();
         if (!preference.dismissedTaskIds.includes(taskId)) {
           const cards = savedCards(await readRow(scope), binding);
-          if (!cards?.some(({ id }) => id === taskId)) throw missing();
+          if (!cards?.some((card) => card.id === taskId && isFinishedHostPluginTask(card))) {
+            throw missing();
+          }
           const updated = await prisma.userHostPlugin.updateMany({
             where: {
               userId: scope.userId,
