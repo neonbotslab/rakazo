@@ -105,6 +105,22 @@ describe.skipIf(process.env.VERIFY_DATABASE !== "1" || !url)("host plugin task s
     expect(await service().read(scope)).toEqual([]);
   });
 
+  it("rejects a first-time dismissal of a running task", async () => {
+    await system.hostPluginTaskSnapshot.deleteMany({ where: { ...scope, pluginId } });
+    const running = card("running-dismissal");
+    const feed: HostTaskFeed = {
+      pluginId,
+      botIds: [scope.botId],
+      bindingFor: () => ({ key: "active-binding", requestedBy: "owner" }),
+      list: async () => ({ kind: "ready", tasks: [{ requestedBy: "owner", card: running }] }),
+    };
+    const service = createHostPluginTaskCards({ prisma: db.prisma, feed, events: {} });
+
+    expect(await service.read(scope)).toEqual([running]);
+    await expect(service.dismiss(scope, running.id)).rejects.toMatchObject({ kind: "NOT_FOUND" });
+    expect(await service.read(scope)).toEqual([running]);
+  });
+
   it("keeps account dismissals through concurrent refresh, replay and state changes", async () => {
     await system.hostPluginTaskSnapshot.deleteMany({ where: { ...scope, pluginId } });
     let clock = now;
@@ -157,6 +173,7 @@ describe.skipIf(process.env.VERIFY_DATABASE !== "1" || !url)("host plugin task s
 
     bindingKey = "rotated-binding";
     expect(await service().read(scope)).toEqual([third, fourth]);
+    await service().dismiss(scope, first.id);
     expect(await service().read(scope)).toEqual([third, fourth]);
     const preference = await system.userHostPlugin.findUnique({
       where: { userId_pluginId: { userId: scope.userId, pluginId } },
